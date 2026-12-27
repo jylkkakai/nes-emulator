@@ -10,7 +10,7 @@ fn root() -> PathBuf {
 }
 
 fn start(rom: &str) -> Machine {
-    let path = root().join("test-data/nes-test-roms").join(rom);
+    let path = root().join("test-data").join(rom);
     let cartridge = nes_files::load_cartridge(&path)
         .unwrap_or_else(|e| panic!("{e}\nRun scripts/fetch-test-data.ps1 first."));
     Machine::new(cartridge)
@@ -49,15 +49,51 @@ fn check(machine: &Machine, name: &str) {
 /// Every error in the timing of writes during the picture shows up as a star on the right.
 #[test]
 fn changes_in_the_middle_of_a_line() {
-    let mut machine = start("scanline/scanline.nes");
+    let mut machine = start("nes-test-roms/scanline/scanline.nes");
     run(&mut machine, 0, 120);
     check(&machine, "scanline.png");
+}
+
+/// Damian Yerrick's Holy Mapperel tests bank switching, mirroring and cartridge RAM. The picture
+/// shows the mapper and sizes it found, and "0000" if there were no errors.
+#[test]
+fn mappers() {
+    std::thread::scope(|scope| {
+        for name in [
+            "M0_P32K_C8K_V",
+            "M1_P128K_C32K",
+            "M1_P128K_C128K_W8K",
+            "M1_P512K_CR8K_S32K",
+            "M2_P128K_CR8K_V",
+            "M3_P32K_C32K_H",
+            "M7_P128K_CR8K",
+        ] {
+            scope.spawn(move || {
+                let mut machine = start(&format!("holy-mapperel/testroms/{name}.nes"));
+                run(&mut machine, 0, 1500);
+                check(&machine, &format!("{name}.png"));
+            });
+        }
+    });
+}
+
+/// Holy Mapperel says so when it finds what it wrote to the cartridge's RAM before.
+#[test]
+fn battery_ram_survives_switching_off() {
+    let rom = "holy-mapperel/testroms/M1_P128K_C128K_S8K.nes";
+    let mut machine = start(rom);
+    run(&mut machine, 0, 1500);
+    let save = machine.cartridge().save().unwrap().to_vec();
+    let mut machine = start(rom);
+    assert!(machine.cartridge_mut().load_save(&save));
+    run(&mut machine, 0, 1500);
+    check(&machine, "battery.png");
 }
 
 /// Goes to the second menu of nestest and runs all its tests with the controller.
 #[test]
 fn nestest_with_the_controller() {
-    let mut machine = start("other/nestest.nes");
+    let mut machine = start("nes-test-roms/other/nestest.nes");
     for (buttons, frames) in [(0, 60), (button::SELECT, 5), (0, 60), (button::START, 5)] {
         run(&mut machine, buttons, frames);
     }
@@ -68,7 +104,7 @@ fn nestest_with_the_controller() {
 #[test]
 fn the_same_input_gives_the_same_pictures() {
     let play = || {
-        let mut machine = start("other/nestest.nes");
+        let mut machine = start("nes-test-roms/other/nestest.nes");
         let mut pictures = Vec::new();
         for i in 0..200_u32 {
             let buttons = if i % 20 < 5 { (i / 20 * 37) as u8 } else { 0 };

@@ -2,16 +2,47 @@
 
 A Nintendo Entertainment System emulator in Rust, for the North American (NTSC) console.
 
-**Status:** in development. The CPU, picture and controllers work for simple cartridges (mapper 0), but
-there is no window or sound yet. Games can only be run from the command line. See the [plan](docs/PLAN.md) for the phases, how each one is verified, and
-what is out of scope.
+**Status:** in development. Games run in a window with keyboard controls and battery saves, but there is
+no sound yet. See the [plan](docs/PLAN.md) for the phases, how each one is verified, and what is out of
+scope, and the [compatibility list](docs/COMPATIBILITY.md) for programs that were tried.
+
+## Running
+
+You need [Rust](https://rustup.rs).
+
+```
+cargo run --release -p nes-app -- game.nes
+```
+
+On Windows you can also drop a `.nes` file on the window to start it.
+
+| PC | NES |
+|---|---|
+| Arrow keys | Control pad |
+| X | A |
+| Z or Y | B |
+| Enter | Start |
+| Right Shift or Backspace | Select |
+
+| PC | Effect |
+|---|---|
+| P | Pause or go on |
+| F12 | Press the reset button |
+| Alt+W | Full speed, or back to normal (left Alt) |
+| Alt+Enter | Fullscreen on or off (left Alt, only on Windows) |
+
+What a game saves in its cartridge goes into `game.sav` next to `game.nes`, every few seconds and when you
+close the window. The format is the plain one that other emulators use too.
+
+These cartridge types work: NROM, MMC1, UNROM, CNROM and AxROM (mappers 0, 1, 2, 3 and 7).
 
 ## Layout
 
 | Path | Contents |
 |---|---|
+| `crates/nes-app` | The emulator in a window |
 | `crates/nes-core` | The chips, cartridges and machine, with no window, audio or file code |
-| `crates/nes-files` | Loading ROMs and saving pictures |
+| `crates/nes-files` | Loading ROMs, battery saves, saving pictures |
 | `crates/nes-headless` | Command-line runner for tests and debugging |
 | `docs` | Project documentation |
 | `scripts` | Development scripts |
@@ -19,7 +50,7 @@ what is out of scope.
 
 ## Development
 
-You need [Rust](https://rustup.rs) and Git. The first command downloads the test suites, about 1.2 GB:
+This also needs Git. The first command downloads the test suites, about 1.2 GB:
 
 ```
 powershell -ExecutionPolicy Bypass -File scripts/fetch-test-data.ps1

@@ -73,3 +73,8 @@ instr_misc/rom_singles/03-dummy_reads.nes,status,2400
 instr_misc/rom_singles/04-dummy_reads_apu.nes,status,2400
 instr_timing/rom_singles/1-instr_timing.nes,status,2400
 instr_timing/rom_singles/2-branch_timing.nes,status,2400
+cpu_dummy_reads/cpu_dummy_reads.nes,text:Passed,600
+instr_test-v5/official_only.nes,status,4000
+instr_test-v5/all_instrs.nes,status,4000
+ppu_read_buffer/test_ppu_read_buffer.nes,status,4000
+ppu_vbl_nmi/ppu_vbl_nmi.nes,status,4000

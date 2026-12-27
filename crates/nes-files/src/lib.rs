@@ -5,8 +5,8 @@ use nes_core::ppu::{HEIGHT, Ppu, WIDTH};
 use nes_core::video::rgb_palette;
 use std::error::Error;
 use std::fs::File;
-use std::io::BufWriter;
-use std::path::Path;
+use std::io::{BufWriter, ErrorKind};
+use std::path::{Path, PathBuf};
 
 pub fn load_cartridge(path: &Path) -> Result<Cartridge, Box<dyn Error>> {
     let describe = |e: &dyn Error| format!("{}: {e}", path.display());
@@ -29,4 +29,46 @@ pub fn save_picture(ppu: &Ppu, path: &Path) -> Result<(), Box<dyn Error>> {
     writer.write_image_data(&pixels)?;
     writer.finish()?;
     Ok(())
+}
+
+/// The file that keeps a cartridge's battery RAM, in the plain format that other emulators use.
+pub struct SaveFile(PathBuf);
+
+impl SaveFile {
+    /// `game.sav` for `game.nes`.
+    pub fn next_to(rom: &Path) -> Self {
+        SaveFile(rom.with_extension("sav"))
+    }
+
+    /// Puts the saved RAM into the cartridge, if it has a battery and there is a file.
+    ///
+    /// A file of the wrong size is an error: playing on would replace it, and it may be
+    /// somebody's saved game.
+    pub fn load(&self, cartridge: &mut Cartridge) -> Result<(), Box<dyn Error>> {
+        if cartridge.save().is_none() {
+            return Ok(());
+        }
+        let save = match std::fs::read(&self.0) {
+            Ok(save) => save,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(format!("{}: {e}", self.0.display()).into()),
+        };
+        if !cartridge.load_save(&save) {
+            return Err(format!("{}: not a save of this game", self.0.display()).into());
+        }
+        Ok(())
+    }
+
+    /// Writes the RAM if it was changed. The old file stays until the new one is complete.
+    pub fn store(&self, cartridge: &mut Cartridge) -> Result<(), Box<dyn Error>> {
+        let Some(save) = cartridge.take_save() else {
+            return Ok(());
+        };
+        let new = self.0.with_extension("sav.new");
+        let result = std::fs::write(&new, save).and_then(|()| std::fs::rename(&new, &self.0));
+        if result.is_err() {
+            cartridge.save_failed();
+        }
+        result.map_err(|e| format!("{}: {e}", self.0.display()).into())
+    }
 }

@@ -18,8 +18,9 @@ so a browser version stays possible.
   APU step. Nothing "catches up" later, since many games depend on exact CPU/PPU timing.
 - **Deterministic:** the same ROM and input always give the same frames and sound.
 - **One owner:** a machine struct owns the chips and passes the bus into the CPU, as in `c64-emulator`.
-- **Mappers:** a trait for CPU and PPU reads and writes, the nametable layout, IRQ and a clock. Mappers
-  see each PPU address, because MMC3 counts scanlines from it.
+- **Mappers:** an enum. Each mapper holds only its registers and works out a layout from them: which
+  banks, RAM and nametables the console sees. From phase 5, mappers will also see each PPU address,
+  because MMC3 counts scanlines from it.
 
 | Crate | Contents |
 |---|---|
@@ -27,8 +28,8 @@ so a browser version stays possible.
 | `nes-app` | The emulator in a window: video, sound, input |
 | `nes-headless` | Command-line runner: run N frames, press buttons, dump memory, trace, picture or sound |
 
-File code (loading ROMs, PNG, later saves and WAV) is in a fourth crate, `nes-files`, shared by the last
-two. `nes-app` is added in phase 3.
+File code (loading ROMs, battery saves, PNG, later WAV) is in a fourth crate, `nes-files`, shared by the last
+two.
 
 ### Reused from `c64-emulator`
 
@@ -48,7 +49,7 @@ We copy code rather than share a crate, so that neither project can break the ot
 | 0 | Workspace, headless runner, test download script, GitHub Actions | `cargo test`, `clippy` and `fmt` checks run locally | done |
 | 1 | CPU, RAM, iNES and NES 2.0 headers, mapper 0 | SingleStepTests `nes6502` passes for every opcode, or exceptions are documented; `nestest` matches all 8,991 lines of its log, except the PPU column | done |
 | 2 | PPU registers, VBlank and NMI, backgrounds, scrolling, sprites, OAM DMA, controllers | PPU column of `nestest` matches; `ppu_vbl_nmi`, sprite hit and sprite overflow tests pass | done |
-| 3 | Window, keyboard input, frame pacing, mappers 1, 2, 3 and 7, battery saves | `instr_test-v5` passes; homebrew games for these mappers are playable | |
+| 3 | Window, keyboard input, frame pacing, mappers 1, 2, 3 and 7, battery saves | `instr_test-v5` passes; homebrew games for these mappers are playable | done, except that no complete game for mappers 1, 2, 3 and 7 was played yet |
 | 4 | APU: pulse, triangle, noise, DMC, mixer, frame counter and IRQs, sound output | `apu_test`, `blargg_apu`, `dmc_tests` and `cpu_interrupts_v2` pass; pitch is measured from rendered sound; a listening check | |
 | 5 | Mapper 4 (MMC3) with scanline IRQ, gamepad, save states | `mmc3_test_2` passes for the common chip revision; a restored state continues exactly like the original run | |
 | 6 | Accuracy: DMC DMA conflicts, open bus, OAM corruption, more mappers by demand | AccuracyCoin's pass count rises without regressions | |
@@ -107,7 +108,7 @@ All 2,560,000 SingleStepTests cases pass, also when RDY holds the CPU at random.
 
 ## Known PPU gaps
 
-Of the 72 programs in `roms.txt`, 68 pass. Three of the others need the APU. The last one,
+Of the 77 programs in `roms.txt`, 73 pass. Three of the others need the APU. The last one,
 `power_up_palette`, expects the random colours that its author's own console had at power-on.
 
 AccuracyCoin passes 101 of 147, with no APU yet. It isn't part of the automatic tests until phase 6. Its
@@ -120,6 +121,15 @@ remaining PPU failures are in the pages for rendering edge cases. Known simplifi
 - After power-on, the PPU accepts writes at once. The real one ignores some of them for the first frame.
 - The CPU and PPU clocks always start in the same position to each other. On a real console it varies.
 
+## Known mapper gaps
+
+- **Bus conflicts** (mappers 2, 3 and 7) are only emulated if an NES 2.0 header asks for them with
+  submapper 2. iNES files can't say, and most games work without.
+- **MMC1:** all chips can switch their RAM off, which the first version couldn't. Boards that use CHR bits
+  to protect the RAM, or 16 KiB of RAM together with CHR ROM, aren't distinguished.
+- **iNES files** don't say how much RAM a cartridge has, so they get 8 KiB. The few games with more need an
+  NES 2.0 header.
+
 ## Test data
 
 `scripts/fetch-test-data.ps1` will download these to `test-data/`, which Git ignores, at fixed commits:
@@ -128,7 +138,8 @@ remaining PPU failures are in the pages for rendering edge cases. Known simplifi
 |---|---|---|
 | [SingleStepTests/65x02](https://github.com/SingleStepTests/65x02), folder `nes6502/v1` | `2f6980a2` | CPU |
 | [christopherpow/nes-test-roms](https://github.com/christopherpow/nes-test-roms) | `95d8f621` | `nestest`, CPU, PPU, APU, MMC3 |
-| [100thCoin/AccuracyCoin](https://github.com/100thCoin/AccuracyCoin) | `725a87f0` | 147 further accuracy tests in one ROM |
+| [100thCoin/AccuracyCoin](https://github.com/100thCoin/AccuracyCoin) | `725a87f0` | 147 further accuracy tests in one ROM (from phase 6) |
+| [pinobatch/holy-mapperel](https://github.com/pinobatch/holy-mapperel) | release `v0.02` | Bank switching, mirroring and cartridge RAM |
 
 We don't commit them, because the licences of many of the individual ROMs are unclear. Commercial games are
 never downloaded or committed.

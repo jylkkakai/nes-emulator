@@ -1,10 +1,12 @@
 //! Cartridges, loaded from iNES and NES 2.0 files.
 
 mod header;
+mod mapper;
 #[cfg(test)]
 mod tests;
 
 pub use header::{Header, Mirroring};
+use mapper::{CHR_BANK, Layout, Mapper, PRG_BANK};
 use std::fmt;
 
 const TRAINER_SIZE: usize = 512;
@@ -39,7 +41,6 @@ impl fmt::Display for LoadError {
 
 impl std::error::Error for LoadError {}
 
-/// A cartridge without bank switching (NROM, mapper 0), so far the only kind.
 #[derive(Clone, Debug)]
 pub struct Cartridge {
     header: Header,
@@ -47,25 +48,18 @@ pub struct Cartridge {
     prg_ram: Vec<u8>,
     /// CHR ROM, or RAM if the header has no ROM.
     chr: Vec<u8>,
+    mapper: Mapper,
+    /// What `mapper` shows at the moment.
+    layout: Layout,
+    /// PRG RAM was written since [`Cartridge::take_save`].
+    ram_changed: bool,
 }
 
 impl Cartridge {
     /// Reads the contents of a `.nes` file.
     pub fn from_bytes(file: &[u8]) -> Result<Self, LoadError> {
         let header = Header::parse(file)?;
-        if header.mapper != 0 {
-            return Err(LoadError::UnsupportedMapper(header.mapper));
-        }
-        if header.prg_rom_size > 0x8000 {
-            return Err(LoadError::BadHeader(
-                "mapper 0 has at most 32 KiB of PRG ROM",
-            ));
-        }
-        if header.chr_rom_size > 0x2000 {
-            return Err(LoadError::BadHeader(
-                "mapper 0 has at most 8 KiB of CHR ROM",
-            ));
-        }
+        let mapper = Mapper::new(&header)?;
 
         let trainer_size = if header.trainer { TRAINER_SIZE } else { 0 };
         let prg_start = header::SIZE + trainer_size;
@@ -86,12 +80,15 @@ impl Cartridge {
         let chr = if header.chr_rom_size > 0 {
             file[prg_end..expected].to_vec()
         } else {
-            vec![0; header.chr_ram_size.min(0x2000)]
+            vec![0; header.chr_ram_size]
         };
         Ok(Cartridge {
             chr,
             prg_rom: file[prg_start..prg_end].to_vec(),
             prg_ram,
+            layout: mapper.layout(&header),
+            mapper,
+            ram_changed: false,
             header,
         })
     }
@@ -100,22 +97,73 @@ impl Cartridge {
         &self.header
     }
 
+    /// What a battery keeps when the console is off, or `None` for cartridges without one.
+    pub fn save(&self) -> Option<&[u8]> {
+        (self.header.battery && !self.prg_ram.is_empty()).then_some(&self.prg_ram)
+    }
+
+    /// Like [`Cartridge::save`], but only if the RAM was written since the last call.
+    pub fn take_save(&mut self) -> Option<&[u8]> {
+        if !std::mem::take(&mut self.ram_changed) {
+            return None;
+        }
+        self.save()
+    }
+
+    /// Makes the next [`Cartridge::take_save`] give the RAM again.
+    pub fn save_failed(&mut self) {
+        self.ram_changed = true;
+    }
+
+    /// Puts back what [`Cartridge::save`] gave. Returns false and changes nothing if the size
+    /// is wrong or there is no battery.
+    pub fn load_save(&mut self, save: &[u8]) -> bool {
+        if self
+            .save()
+            .is_none_or(|current| current.len() != save.len())
+        {
+            return false;
+        }
+        self.prg_ram.copy_from_slice(save);
+        true
+    }
+
     /// What the cartridge puts on the bus, or `None` where it leaves the bus alone.
     pub fn cpu_read(&self, addr: u16) -> Option<u8> {
         match addr {
-            0x8000.. => Some(self.prg_rom[(addr as usize - 0x8000) % self.prg_rom.len()]),
-            0x6000..0x8000 if !self.prg_ram.is_empty() => {
-                Some(self.prg_ram[(addr as usize - 0x6000) % self.prg_ram.len()])
+            0x8000.. => {
+                let bank = self.layout.prg[(addr as usize - 0x8000) / PRG_BANK];
+                let offset = bank * PRG_BANK + addr as usize % PRG_BANK;
+                Some(self.prg_rom[offset % self.prg_rom.len()])
             }
+            0x6000..0x8000 => self.ram_offset(addr).map(|offset| self.prg_ram[offset]),
             _ => None,
         }
     }
 
-    pub fn cpu_write(&mut self, addr: u16, value: u8) {
-        if (0x6000..0x8000).contains(&addr) && !self.prg_ram.is_empty() {
-            let index = (addr as usize - 0x6000) % self.prg_ram.len();
-            self.prg_ram[index] = value;
+    /// A write by the CPU, in the given cycle.
+    pub fn cpu_write(&mut self, addr: u16, mut value: u8, cycle: u64) {
+        match addr {
+            0x8000.. => {
+                if self.mapper.has_bus_conflicts(&self.header) {
+                    value &= self.cpu_read(addr).unwrap_or(0xFF);
+                }
+                self.mapper.write(addr, value, cycle);
+                self.layout = self.mapper.layout(&self.header);
+            }
+            0x6000..0x8000 => {
+                if let Some(offset) = self.ram_offset(addr) {
+                    self.prg_ram[offset] = value;
+                    self.ram_changed = true;
+                }
+            }
+            _ => {}
         }
+    }
+
+    fn ram_offset(&self, addr: u16) -> Option<usize> {
+        let bank = self.layout.ram.filter(|_| !self.prg_ram.is_empty())?;
+        Some((bank * 0x2000 + addr as usize % 0x2000) % self.prg_ram.len())
     }
 
     /// Pattern data, at 0 to 0x1FFF.
@@ -123,23 +171,30 @@ impl Cartridge {
         if self.chr.is_empty() {
             return 0;
         }
-        self.chr[addr as usize % self.chr.len()]
+        self.chr[self.chr_offset(addr)]
     }
 
     pub fn ppu_write(&mut self, addr: u16, value: u8) {
         if self.header.chr_rom_size == 0 && !self.chr.is_empty() {
-            let index = addr as usize % self.chr.len();
-            self.chr[index] = value;
+            let offset = self.chr_offset(addr);
+            self.chr[offset] = value;
         }
+    }
+
+    fn chr_offset(&self, addr: u16) -> usize {
+        let bank = self.layout.chr[addr as usize / CHR_BANK % 8];
+        (bank * CHR_BANK + addr as usize % CHR_BANK) % self.chr.len()
     }
 
     /// Where in video RAM a nametable address (0x2000 to 0x3FFF) is.
     pub fn nametable_index(&self, addr: u16) -> usize {
         let addr = addr as usize & 0x0FFF;
-        match self.header.mirroring {
+        match self.layout.mirroring {
             Mirroring::Horizontal => (addr >> 1 & 0x400) | (addr & 0x3FF),
             Mirroring::Vertical => addr & 0x7FF,
             Mirroring::FourScreen => addr,
+            Mirroring::SingleLow => addr & 0x3FF,
+            Mirroring::SingleHigh => 0x400 | (addr & 0x3FF),
         }
     }
 }

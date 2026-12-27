@@ -23,3 +23,11 @@ jobs:
         run: ./scripts/fetch-test-data.ps1
         shell: pwsh
       - run: cargo test --locked --workspace
+
+  # The window code has parts that only exist on Windows.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked -p nes-app -p nes-files --bins --test saves

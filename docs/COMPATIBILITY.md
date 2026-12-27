@@ -1,0 +1,20 @@
+# Compatibility
+
+Programs that were run in the emulator and looked at by a person or by Claude. Sound isn't emulated yet.
+"Runs" means that it starts and shows the right pictures; "played" means that somebody also played it.
+
+| Program | Mapper | Result |
+|---|---|---|
+| Thwaite | 0 | Runs, menus and the first dialogue work with the keyboard |
+| Concentration Room | 0 | Runs |
+| Pulsar | 1 (MMC1) | Runs |
+| RGB121 | 1 (MMC1) | Runs |
+| Years Behind, by Retrocoders | 1 (MMC1) | Says that it needs a PAL console, which we don't emulate |
+| 240p Test Suite | 2 (UNROM) | Runs |
+| PCM demo with graphics | 2 (UNROM) | Runs |
+| Tanespot | 3 (CNROM) | Runs |
+| Quantum Disco Brothers, by wAMMA | 3 (CNROM) | Runs |
+| CMC 80s | 3 (CNROM) | Runs |
+| BxROM/AxROM Function Tester | 7 (AxROM) | All banks and nametables work |
+
+Still missing: a complete game for each of mappers 1, 2, 3 and 7, played for a while.

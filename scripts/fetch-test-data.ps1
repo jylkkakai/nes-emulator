@@ -24,9 +24,34 @@ Get-Suite 'singlestep' 'https://github.com/SingleStepTests/65x02.git' '2f6980a2d
     '/LICENSE', '/nes6502/v1/')
 
 Get-Suite 'nes-test-roms' 'https://github.com/christopherpow/nes-test-roms.git' '95d8f621ae55cee0d09b91519a8989ae0e64753b' @(
-    '/other/nestest.*', '/blargg_ppu_tests_2005.09.15b/', '/branch_timing_tests/', '/cpu_dummy_writes/',
-    '/cpu_exec_space/', '/cpu_reset/', '/cpu_timing_test6/', '/instr_misc/', '/instr_test-v5/', '/instr_timing/',
-    '/oam_read/', '/oam_stress/', '/ppu_open_bus/', '/ppu_vbl_nmi/', '/scanline/', '/sprite_hit_tests_2005.10.05/',
+    '/other/nestest.*', '/blargg_ppu_tests_2005.09.15b/', '/branch_timing_tests/', '/cpu_dummy_reads/',
+    '/cpu_dummy_writes/',     '/cpu_exec_space/', '/cpu_reset/', '/cpu_timing_test6/', '/instr_misc/', '/instr_test-v5/', '/instr_timing/',
+    '/oam_read/', '/oam_stress/', '/ppu_open_bus/', '/ppu_read_buffer/', '/ppu_vbl_nmi/', '/scanline/', '/sprite_hit_tests_2005.10.05/',
     '/sprite_overflow_tests/', '/vbl_nmi_timing/')
+
+# Holy Mapperel comes as a 7-Zip file, which the tar in Windows can unpack.
+$mapperel = Join-Path $root 'holy-mapperel'
+if (-not (Test-Path $mapperel)) {
+    $archive = Join-Path $root 'holy-mapperel.7z'
+    $ProgressPreference = 'SilentlyContinue'
+    Invoke-WebRequest -UseBasicParsing -OutFile $archive `
+        'https://github.com/pinobatch/holy-mapperel/releases/download/v0.02/holy-mapperel-bin-0.02.7z'
+    $expected = '70f85671e21f293599baebb662faeb06a4c04e9c9ceb283d96d4197f09e4ce7a'
+    if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $expected) {
+        Remove-Item $archive
+        throw 'holy-mapperel.7z has the wrong checksum'
+    }
+    $unpacked = "$mapperel.tmp"
+    if (Test-Path $unpacked) { Remove-Item -Recurse -Force $unpacked }
+    New-Item -ItemType Directory $unpacked | Out-Null
+    if ($env:OS -eq 'Windows_NT') {
+        & (Join-Path $env:SystemRoot 'System32\tar.exe') -xf $archive -C $unpacked
+    } else {
+        7z x "-o$unpacked" $archive | Out-Null
+    }
+    if ($LASTEXITCODE -ne 0) { throw 'unpacking holy-mapperel.7z failed' }
+    Rename-Item $unpacked 'holy-mapperel'
+    Remove-Item $archive
+}
 
 Write-Host 'Test data ready.'

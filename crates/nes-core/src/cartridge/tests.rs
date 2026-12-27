@@ -78,7 +78,7 @@ fn nrom_256_fills_the_whole_area() {
 fn only_prg_ram_is_writable() {
     let mut c = Cartridge::from_bytes(&file([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0x4000)).unwrap();
     for addr in [0x4020, 0x6000, 0x7FFF, 0x8000] {
-        c.cpu_write(addr, 0xA5);
+        c.cpu_write(addr, 0xA5, 0);
     }
     assert_eq!(c.cpu_read(0x4020), None);
     assert_eq!(c.cpu_read(0x6000), Some(0xA5));
@@ -89,7 +89,7 @@ fn only_prg_ram_is_writable() {
 #[test]
 fn without_prg_ram_the_bus_is_left_alone() {
     let mut c = Cartridge::from_bytes(&file([1, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0], 0x4000)).unwrap();
-    c.cpu_write(0x6000, 1);
+    c.cpu_write(0x6000, 1, 0);
     assert_eq!(c.cpu_read(0x6000), None);
 }
 
@@ -166,15 +166,15 @@ fn random_headers_never_panic() {
         if seed & 1 != 0 {
             data[4] &= 3;
             data[5] &= 1;
-            data[6] &= 0x0F;
+            data[6] = data[6] & 0x0F | (seed as u8 & 0x70);
             data[7] &= 0x0F;
             data[8] = 0;
             data[9] = 0;
         }
         if let Ok(mut c) = Cartridge::from_bytes(&data) {
             loaded += 1;
-            for addr in [0x4020, 0x6000, 0x7FFF, 0x8000, 0xFFFF] {
-                c.cpu_write(addr, 1);
+            for (i, addr) in (0x4020..=0xFFFF).step_by(0x35D).enumerate() {
+                c.cpu_write(addr, data[4 + i % 12], 2 * i as u64);
                 c.cpu_read(addr);
             }
             for addr in [0, 0x1FFF] {
@@ -185,4 +185,145 @@ fn random_headers_never_panic() {
         }
     }
     assert!(loaded > 1000, "only {loaded} headers were valid");
+}
+
+/// A file for this mapper with 16 KiB PRG and 8 KiB CHR banks. Every PRG byte holds the number of
+/// its 8 KiB bank and every CHR byte that of its 1 KiB bank.
+fn banked(mapper: u8, prg: u8, chr: u8) -> Cartridge {
+    let header = [prg, chr, mapper << 4, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let mut data = file(header, 0);
+    data.extend((0..prg as usize * 0x4000).map(|i| (i / 0x2000) as u8));
+    data.extend((0..chr as usize * 0x2000).map(|i| (i / 0x400) as u8));
+    Cartridge::from_bytes(&data).unwrap()
+}
+
+fn prg(c: &Cartridge) -> [u8; 4] {
+    [0x8000, 0xA000, 0xC000, 0xE000].map(|addr| c.cpu_read(addr).unwrap())
+}
+
+fn chr(c: &Cartridge) -> [u8; 8] {
+    std::array::from_fn(|i| c.ppu_read(i as u16 * 0x400))
+}
+
+/// Writes an MMC1 register bit by bit, starting at the given cycle.
+fn mmc1(c: &mut Cartridge, addr: u16, value: u8, cycle: u64) {
+    for bit in 0..5 {
+        c.cpu_write(addr, value >> bit & 1, cycle + bit * 6);
+    }
+}
+
+#[test]
+fn uxrom_switches_the_first_half() {
+    let mut c = banked(2, 8, 0);
+    assert_eq!(prg(&c), [0, 1, 14, 15]);
+    c.cpu_write(0x8000, 5, 0);
+    assert_eq!(prg(&c), [10, 11, 14, 15]);
+}
+
+#[test]
+fn cnrom_switches_patterns() {
+    let mut c = banked(3, 2, 4);
+    c.cpu_write(0xFFFF, 2, 0);
+    assert_eq!(prg(&c), [0, 1, 2, 3]);
+    assert_eq!(chr(&c), [16, 17, 18, 19, 20, 21, 22, 23]);
+}
+
+#[test]
+fn axrom_switches_everything_and_the_nametable() {
+    let mut c = banked(7, 8, 0);
+    c.cpu_write(0x8000, 2, 0);
+    assert_eq!(prg(&c), [8, 9, 10, 11]);
+    assert_eq!(c.nametable_index(0x2C05), 0x005);
+    c.cpu_write(0x8000, 0x13, 0);
+    assert_eq!(prg(&c), [12, 13, 14, 15]);
+    assert_eq!(c.nametable_index(0x2005), 0x405);
+}
+
+#[test]
+fn bus_conflicts_only_with_submapper_2() {
+    for (submapper, bank) in [(0, 3), (1, 3), (2, 1)] {
+        let mut data = file([4, 0, 0x20, 8, submapper << 4, 0, 0, 7, 0, 0, 0, 0], 0);
+        data.extend((0..0x10000).map(|i| (i / 0x4000) as u8 | 1));
+        let mut c = Cartridge::from_bytes(&data).unwrap();
+        // The ROM holds 1 there.
+        c.cpu_write(0x8000, 3, 0);
+        assert_eq!(c.cpu_read(0x8000), Some(bank | 1), "{submapper}");
+    }
+}
+
+#[test]
+fn mmc1_prg_modes() {
+    let mut c = banked(1, 8, 0);
+    assert_eq!(prg(&c), [0, 1, 14, 15]);
+    mmc1(&mut c, 0xE000, 5, 0);
+    assert_eq!(prg(&c), [10, 11, 14, 15]);
+    mmc1(&mut c, 0x8000, 0x08, 100);
+    assert_eq!(prg(&c), [0, 1, 10, 11]);
+    mmc1(&mut c, 0x8000, 0x00, 200);
+    assert_eq!(prg(&c), [8, 9, 10, 11]);
+}
+
+#[test]
+fn mmc1_chr_modes_and_mirroring() {
+    let mut c = banked(1, 2, 4);
+    mmc1(&mut c, 0xA000, 3, 0);
+    mmc1(&mut c, 0xC000, 6, 100);
+    assert_eq!(chr(&c), [8, 9, 10, 11, 12, 13, 14, 15]);
+    mmc1(&mut c, 0x8000, 0x1E, 200);
+    assert_eq!(chr(&c), [12, 13, 14, 15, 24, 25, 26, 27]);
+    assert_eq!(c.nametable_index(0x2400), 0x400);
+    for (mode, index) in [(0, 0x000), (1, 0x400), (3, 0x000)] {
+        mmc1(&mut c, 0x8000, 0x1C | mode, 300 + mode as u64 * 100);
+        assert_eq!(c.nametable_index(0x2400), index);
+    }
+}
+
+#[test]
+fn mmc1_reset_and_double_writes() {
+    let mut c = banked(1, 8, 0);
+    // Two bits, a reset, then a complete value.
+    c.cpu_write(0xE000, 1, 0);
+    c.cpu_write(0xE000, 1, 6);
+    c.cpu_write(0xE000, 0x80, 12);
+    mmc1(&mut c, 0xE000, 2, 18);
+    assert_eq!(prg(&c), [4, 5, 14, 15]);
+    // In the cycle after another write, a write does nothing.
+    for bit in 0..5 {
+        c.cpu_write(0xE000, 3 >> bit & 1, 100 + bit * 6);
+        c.cpu_write(0xE000, 1, 101 + bit * 6);
+    }
+    assert_eq!(prg(&c), [6, 7, 14, 15]);
+}
+
+#[test]
+fn mmc1_can_switch_its_ram_off() {
+    let mut c = banked(1, 2, 0);
+    c.cpu_write(0x6000, 0xA5, 0);
+    mmc1(&mut c, 0xE000, 0x10, 10);
+    c.cpu_write(0x6000, 0x11, 50);
+    assert_eq!(c.cpu_read(0x6000), None);
+    mmc1(&mut c, 0xE000, 0x00, 100);
+    assert_eq!(c.cpu_read(0x6000), Some(0xA5));
+}
+
+#[test]
+fn saves_need_a_battery_and_the_right_size() {
+    let cartridge = |flags| {
+        Cartridge::from_bytes(&file([1, 0, flags, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0x4000)).unwrap()
+    };
+    let mut plain = cartridge(0);
+    plain.cpu_write(0x6000, 1, 0);
+    assert!(plain.take_save().is_none() && !plain.load_save(&[0; 0x2000]));
+
+    let mut c = cartridge(2);
+    assert!(c.take_save().is_none());
+    c.cpu_write(0x6001, 7, 0);
+    let save = c.take_save().unwrap().to_vec();
+    assert_eq!((save.len(), save[1]), (0x2000, 7));
+    assert!(c.take_save().is_none());
+
+    let mut c = cartridge(2);
+    assert!(!c.load_save(&save[1..]));
+    assert!(c.load_save(&save));
+    assert_eq!(c.cpu_read(0x6001), Some(7));
 }

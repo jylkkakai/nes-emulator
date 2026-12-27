@@ -104,6 +104,14 @@ impl Machine {
         self.memory.cycle
     }
 
+    pub fn cartridge(&self) -> &Cartridge {
+        &self.memory.cartridge
+    }
+
+    pub fn cartridge_mut(&mut self) -> &mut Cartridge {
+        &mut self.memory.cartridge
+    }
+
     pub fn ppu(&self) -> &Ppu {
         &self.memory.ppu
     }
@@ -221,7 +229,7 @@ impl Bus for Memory {
                 }
             }
             0x4000..0x4020 => {}
-            _ => self.cartridge.cpu_write(addr, value),
+            _ => self.cartridge.cpu_write(addr, value, self.cycle),
         }
     }
 }

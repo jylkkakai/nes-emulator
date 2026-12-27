@@ -13,6 +13,9 @@ pub enum Mirroring {
     Vertical,
     /// The cartridge has extra RAM, so that all four are different.
     FourScreen,
+    /// All four are the same, in the first or second half of the RAM. Only mappers do this.
+    SingleLow,
+    SingleHigh,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
