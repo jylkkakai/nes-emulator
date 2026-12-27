@@ -28,8 +28,11 @@ so a browser version stays possible.
 | `nes-app` | The emulator in a window: video, sound, input |
 | `nes-headless` | Command-line runner: run N frames, press buttons, dump memory, trace, picture or sound |
 
-File code (loading ROMs, battery saves, PNG, later WAV) is in a fourth crate, `nes-files`, shared by the last
+File code (loading ROMs, battery saves, PNG, WAV) is in a fourth crate, `nes-files`, shared by the last
 two.
+
+`nes-app` runs the game and its sound on a separate thread. Windows sometimes takes 0.2 seconds to draw the
+window, and with a single thread that made about seven gaps in the sound each minute.
 
 ### Reused from `c64-emulator`
 
@@ -50,11 +53,11 @@ We copy code rather than share a crate, so that neither project can break the ot
 | 1 | CPU, RAM, iNES and NES 2.0 headers, mapper 0 | SingleStepTests `nes6502` passes for every opcode, or exceptions are documented; `nestest` matches all 8,991 lines of its log, except the PPU column | done |
 | 2 | PPU registers, VBlank and NMI, backgrounds, scrolling, sprites, OAM DMA, controllers | PPU column of `nestest` matches; `ppu_vbl_nmi`, sprite hit and sprite overflow tests pass | done |
 | 3 | Window, keyboard input, frame pacing, mappers 1, 2, 3 and 7, battery saves | `instr_test-v5` passes; homebrew games for these mappers are playable | done, except that no complete game for mappers 1, 2, 3 and 7 was played yet |
-| 4 | APU: pulse, triangle, noise, DMC, mixer, frame counter and IRQs, sound output | `apu_test`, `blargg_apu`, `dmc_tests` and `cpu_interrupts_v2` pass; pitch is measured from rendered sound; a listening check | |
+| 4 | APU: pulse, triangle, noise, DMC, mixer, frame counter and IRQs, sound output | `apu_test`, `blargg_apu` and `cpu_interrupts_v2` pass; pitch is measured from rendered sound; a listening check | done, except the listening check |
 | 5 | Mapper 4 (MMC3) with scanline IRQ, gamepad, save states | `mmc3_test_2` passes for the common chip revision; a restored state continues exactly like the original run | |
 | 6 | Accuracy: DMC DMA conflicts, open bus, OAM corruption, more mappers by demand | AccuracyCoin's pass count rises without regressions | |
 
-Phases 0-3 give silent, playable games. Phase 5 completes the first version. Phase 6 is open-ended.
+Phases 0-4 give playable games with sound. Phase 5 completes the first version. Phase 6 is open-ended.
 
 ## Testing
 
@@ -70,7 +73,7 @@ Phases 0-3 give silent, playable games. Phase 5 completes the first version. Pha
    look for the word on the screen.
 4. **Pictures:** selected frames compared with approved ones. A person looks at each picture before it
    is approved; a new picture isn't correct just because our emulator drew it.
-5. **Sound:** pitch and level measured from rendered sound, and compared with approved recordings.
+5. **Sound:** pitch and level measured from rendered sound.
 6. **Determinism:** two runs with the same input, and a run through a save state, give the same frame
    and sound hashes.
 7. **Robustness:** damaged and truncated ROM files give an error, never a crash.
@@ -108,10 +111,9 @@ All 2,560,000 SingleStepTests cases pass, also when RDY holds the CPU at random.
 
 ## Known PPU gaps
 
-Of the 77 programs in `roms.txt`, 73 pass. Three of the others need the APU. The last one,
-`power_up_palette`, expects the random colours that its author's own console had at power-on.
+Of the 119 programs in `roms.txt`, 118 pass. The other one, `power_up_palette`, expects the random colours that its author's own console had at power-on.
 
-AccuracyCoin passes 101 of 147, with no APU yet. It isn't part of the automatic tests until phase 6. Its
+AccuracyCoin passes 126 of 147. It isn't part of the automatic tests until phase 6. Its
 remaining PPU failures are in the pages for rendering edge cases. Known simplifications:
 
 - Writes to $2006 change the address at once, and turning the picture on or off takes one dot. Both take
@@ -120,6 +122,19 @@ remaining PPU failures are in the pages for rendering edge cases. Known simplifi
 - Sprites left over from the line before the picture never show up on line 0.
 - After power-on, the PPU accepts writes at once. The real one ignores some of them for the first frame.
 - The CPU and PPU clocks always start in the same position to each other. On a real console it varies.
+
+## Known APU gaps
+
+The sound tests in `roms.txt` all pass, and in `apu_mixer` opposite sounds cancel out as they should.
+AccuracyCoin, run by hand, went from 101 to 126 of 147 with the APU. What it still finds here:
+
+- When DMA reads a sample while the CPU is stopped at an APU register or controller, both should answer on
+  the bus. We give only the sample.
+- A sample that is stopped just as its DMA begins should still take some cycles.
+- A sample that is started just before the channel's timer runs out gets its first byte a little wrong.
+
+`dmc_tests` from the same collection isn't used: it only beeps, and it gave the same beep with a DMC that
+was broken on purpose.
 
 ## Known mapper gaps
 
@@ -152,7 +167,7 @@ never downloaded or committed.
 | MMC3 IRQs depend on exact PPU fetches | Do real fetches in phase 2, including the unused ones, so that phase 5 only counts them |
 | DMC sample reads steal CPU cycles | Correct RDY behaviour in phase 1; the rest in phases 4 and 6 |
 | Tests disagree, as MMC3 revisions do | Choose one chip revision and write down the exceptions |
-| Sound and display run at different rates | Sound sets the pace; the display shows the latest frame |
+| Sound and display run at different rates | A clock sets the pace, and the sound's sample rate follows the sound card by up to 0.5 %; the display shows the latest frame |
 
 ## Licence
 

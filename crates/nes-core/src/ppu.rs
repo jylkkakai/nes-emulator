@@ -59,6 +59,8 @@ pub struct Ppu {
     /// Whether the next write to $2005 or $2006 is the second one.
     second_write: bool,
     read_buffer: u8,
+    /// Dots during which another read of $2007 does nothing.
+    busy: u8,
 
     /// The last value on the chip's own data bus, and the frame in which each bit was driven.
     bus: u8,
@@ -88,6 +90,7 @@ impl Ppu {
             fine_x: 0,
             second_write: false,
             read_buffer: 0,
+            busy: 0,
             bus: 0,
             bus_driven: [0; 8],
             vram: [0; 0x1000],
@@ -156,6 +159,7 @@ impl Ppu {
             self.draw_pixel();
         }
         self.advance();
+        self.busy = self.busy.saturating_sub(1);
         self.rendering = self.mask & (MASK_BACKGROUND | MASK_SPRITES) != 0;
     }
 
@@ -273,7 +277,10 @@ impl Ppu {
                 };
                 self.drive_bus(value, 0xFF)
             }
+            7 if self.busy > 0 => self.drive_bus(0, 0),
             7 => {
+                // The CPU cycle right after this one comes too soon.
+                self.busy = 6;
                 let addr = self.v & 0x3FFF;
                 let buffered = self.read_buffer;
                 self.read_buffer = self.fetch(addr, cartridge);

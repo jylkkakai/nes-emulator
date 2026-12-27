@@ -1,6 +1,7 @@
 # Compatibility
 
-Programs that were run in the emulator and looked at by a person or by Claude. Sound isn't emulated yet.
+Programs that were run in the emulator and looked at by a person or by Claude. Nobody has listened to
+the sound yet; it was only measured.
 "Runs" means that it starts and shows the right pictures; "played" means that somebody also played it.
 
 | Program | Mapper | Result |

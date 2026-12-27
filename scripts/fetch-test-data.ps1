@@ -24,10 +24,12 @@ Get-Suite 'singlestep' 'https://github.com/SingleStepTests/65x02.git' '2f6980a2d
     '/LICENSE', '/nes6502/v1/')
 
 Get-Suite 'nes-test-roms' 'https://github.com/christopherpow/nes-test-roms.git' '95d8f621ae55cee0d09b91519a8989ae0e64753b' @(
-    '/other/nestest.*', '/blargg_ppu_tests_2005.09.15b/', '/branch_timing_tests/', '/cpu_dummy_reads/',
-    '/cpu_dummy_writes/',     '/cpu_exec_space/', '/cpu_reset/', '/cpu_timing_test6/', '/instr_misc/', '/instr_test-v5/', '/instr_timing/',
-    '/oam_read/', '/oam_stress/', '/ppu_open_bus/', '/ppu_read_buffer/', '/ppu_vbl_nmi/', '/scanline/', '/sprite_hit_tests_2005.10.05/',
-    '/sprite_overflow_tests/', '/vbl_nmi_timing/')
+    '/other/nestest.*', '/apu_mixer/', '/apu_reset/', '/apu_test/', '/blargg_apu_2005.07.30/',
+    '/blargg_ppu_tests_2005.09.15b/', '/branch_timing_tests/', '/cpu_dummy_reads/', '/cpu_dummy_writes/',
+    '/cpu_exec_space/', '/cpu_interrupts_v2/', '/cpu_reset/', '/cpu_timing_test6/',
+    '/dmc_dma_during_read4/', '/instr_misc/', '/instr_test-v5/', '/instr_timing/', '/oam_read/',
+    '/oam_stress/', '/ppu_open_bus/', '/ppu_read_buffer/', '/ppu_vbl_nmi/', '/read_joy3/', '/scanline/',
+    '/sprdma_and_dmc_dma/', '/sprite_hit_tests_2005.10.05/', '/sprite_overflow_tests/', '/vbl_nmi_timing/')
 
 # Holy Mapperel comes as a 7-Zip file, which the tar in Windows can unpack.
 $mapperel = Join-Path $root 'holy-mapperel'

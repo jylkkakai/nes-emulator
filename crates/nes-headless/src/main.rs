@@ -12,6 +12,7 @@ Usage: nes-headless [options] game.nes [actions]
 
 Options:
   --pc ADDR           start at this address instead of the reset vector
+  --wav FILE          save the sound of the whole run
   --trace             print the registers before each instruction
 
 Actions, done in the given order:
@@ -25,6 +26,8 @@ Actions, done in the given order:
   --dump ADDR LEN     print memory
 
 ADDR and LEN are hexadecimal.";
+
+const SAMPLE_RATE: u32 = 48_000;
 
 enum Action {
     Cycles(u64),
@@ -40,17 +43,19 @@ struct Options {
     rom: PathBuf,
     pc: Option<u16>,
     trace: bool,
+    wav: Option<PathBuf>,
     actions: Vec<Action>,
 }
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
     let mut rom = None;
-    let (mut pc, mut trace, mut actions) = (None, false, Vec::new());
+    let (mut pc, mut trace, mut wav, mut actions) = (None, false, None, Vec::new());
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg} needs a value"));
         match arg.as_str() {
             "--pc" => pc = Some(hex(&value()?)?),
             "--trace" => trace = true,
+            "--wav" => wav = Some(value()?.into()),
             "--cycles" => actions.push(Action::Cycles(number(&value()?)?)),
             "--frames" => actions.push(Action::Frames(number(&value()?)?)),
             "--buttons" => actions.push(Action::Buttons(buttons(&value()?)?)),
@@ -67,6 +72,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Options, String>
         rom: rom.ok_or("no ROM given")?,
         pc,
         trace,
+        wav,
         actions,
     })
 }
@@ -95,6 +101,9 @@ fn buttons(list: &str) -> Result<u8, String> {
 
 fn run(options: &Options, out: &mut impl Write) -> Result<(), Box<dyn Error>> {
     let mut machine = Machine::new(nes_files::load_cartridge(&options.rom)?);
+    if options.wav.is_some() {
+        machine.set_sample_rate(SAMPLE_RATE as f64);
+    }
     if let Some(pc) = options.pc {
         machine.step_instruction();
         let regs = machine.cpu.registers();
@@ -116,6 +125,9 @@ fn run(options: &Options, out: &mut impl Write) -> Result<(), Box<dyn Error>> {
             Action::Screenshot(path) => save_picture(&machine, path)?,
             Action::Dump(start, length) => dump(&machine, *start, *length, out)?,
         }
+    }
+    if let Some(path) = &options.wav {
+        nes_files::save_sound(path, SAMPLE_RATE, &machine.take_samples())?;
     }
     if machine.cpu.is_jammed() {
         let pc = machine.cpu.registers().pc;

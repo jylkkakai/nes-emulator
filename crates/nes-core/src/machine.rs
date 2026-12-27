@@ -1,5 +1,6 @@
 //! The whole console: it owns the chips and connects them to the CPU.
 
+use crate::apu::{Apu, Fetch};
 use crate::bus::Bus;
 use crate::cartridge::Cartridge;
 use crate::controller::Controller;
@@ -24,10 +25,13 @@ impl Machine {
                 ram: [0; 0x800],
                 cartridge,
                 ppu: Ppu::new(),
+                apu: Apu::new(),
                 controllers: Default::default(),
                 open_bus: 0,
                 cycle: 0,
                 sprite_dma: None,
+                sample_dma: None,
+                strobe: false,
             },
         }
     }
@@ -36,7 +40,9 @@ impl Machine {
     pub fn reset(&mut self) {
         self.cpu.reset();
         self.memory.ppu.reset();
+        self.memory.apu.reset(self.memory.is_read_cycle());
         self.memory.sprite_dma = None;
+        self.memory.sample_dma = None;
     }
 
     /// Runs one CPU cycle.
@@ -44,46 +50,79 @@ impl Machine {
         self.memory.run_ppu(DOTS_BEFORE_ACCESS);
         self.access();
         self.memory.run_ppu(DOTS_AFTER_ACCESS);
-        self.cpu.sample_interrupts(false, self.memory.ppu.nmi());
+        self.cpu
+            .sample_interrupts(self.memory.apu.irq(), self.memory.ppu.nmi());
+        // The CPU sees interrupts from the APU one cycle late, so this comes after.
+        self.memory.apu.tick(self.memory.is_read_cycle());
+        if self.memory.is_read_cycle() {
+            for controller in &mut self.memory.controllers {
+                controller.set_strobe(self.memory.strobe);
+            }
+        }
         self.memory.cycle += 1;
     }
 
-    /// The cycle's bus access, by the CPU or by sprite DMA.
+    /// The cycle's bus access, by the CPU or by DMA.
     fn access(&mut self) {
-        let Some(dma) = self.memory.sprite_dma else {
-            return self.cpu.access(&mut self.memory, true);
+        let read_cycle = self.memory.is_read_cycle();
+        let memory = &mut self.memory;
+        if let Some((fetch, _)) = memory.apu.fetch()
+            && memory.sample_dma.is_none()
+            && (fetch == Fetch::Start) == read_cycle
+        {
+            memory.sample_dma = Some(SampleDma::Waiting);
+        }
+        if memory.sprite_dma.is_none() && memory.sample_dma.is_none() {
+            return self.cpu.access(memory, true);
+        }
+
+        // The CPU can only be stopped when it reads.
+        if self.cpu.next_is_write() {
+            return self.cpu.access(memory, false);
+        }
+        let sample_ready = memory.sample_dma == Some(SampleDma::Ready);
+        memory.sample_dma = memory.sample_dma.map(SampleDma::next);
+        let Some(sprites) = &mut memory.sprite_dma else {
+            if sample_ready && read_cycle {
+                memory.fetch_sample();
+            } else {
+                // The stopped CPU repeats its read whenever DMA doesn't use the bus.
+                self.cpu.access(memory, false);
+            }
+            return;
         };
-        // DMA reads in even cycles and writes in odd ones.
-        let read_cycle = self.memory.cycle.is_multiple_of(2);
-        match dma.state {
-            DmaState::Waiting => {
-                // The CPU can only be stopped when it reads. It repeats that read.
-                if !self.cpu.next_is_write() {
-                    self.memory.sprite_dma = Some(dma.next(DmaState::Read(0)));
-                }
-                self.cpu.access(&mut self.memory, false);
+        let stopped = std::mem::replace(&mut sprites.stopped, true);
+        let (addr, value) = (
+            (sprites.page as u16) << 8 | sprites.index as u16,
+            sprites.value.take(),
+        );
+        if sample_ready && read_cycle {
+            memory.fetch_sample();
+        } else if stopped && read_cycle {
+            let value = memory.read(addr);
+            if let Some(sprites) = &mut memory.sprite_dma {
+                sprites.value = Some(value);
             }
-            DmaState::Read(_) if !read_cycle => self.cpu.access(&mut self.memory, false),
-            DmaState::Read(index) => {
-                let value = self.memory.read((dma.page as u16) << 8 | index as u16);
-                self.memory.sprite_dma = Some(dma.next(DmaState::Write(index, value)));
+        } else if let Some(value) = value {
+            memory.write(0x2004, value);
+            match &mut memory.sprite_dma {
+                Some(sprites) if sprites.index < 0xFF => sprites.index += 1,
+                sprites => *sprites = None,
             }
-            DmaState::Write(index, value) => {
-                self.memory.write(0x2004, value);
-                self.memory.sprite_dma = index
-                    .checked_add(1)
-                    .map(|index| dma.next(DmaState::Read(index)));
-            }
+        } else {
+            self.cpu.access(memory, false);
         }
     }
 
     /// True when the next cycle fetches an opcode (or starts an interrupt or reset).
     pub fn at_instruction_start(&self) -> bool {
-        self.cpu.at_instruction_start() && self.memory.sprite_dma.is_none()
+        self.cpu.at_instruction_start()
+            && self.memory.sprite_dma.is_none()
+            && self.memory.sample_dma.is_none()
     }
 
     /// Runs up to the start of the next instruction, or for one cycle if the CPU has locked up.
-    /// Sprite DMA counts as part of the instruction that started it.
+    /// DMA counts as part of the instruction that started it.
     pub fn step_instruction(&mut self) {
         self.tick();
         while !self.at_instruction_start() && !self.cpu.is_jammed() {
@@ -114,6 +153,17 @@ impl Machine {
 
     pub fn ppu(&self) -> &Ppu {
         &self.memory.ppu
+    }
+
+    /// Starts making sound at this many samples per second. Later calls change the rate, for small
+    /// corrections.
+    pub fn set_sample_rate(&mut self, rate: f64) {
+        self.memory.apu.set_sample_rate(rate);
+    }
+
+    /// The sound since the last call, from -1 to 1.
+    pub fn take_samples(&mut self) -> Vec<f32> {
+        self.memory.apu.take_samples()
     }
 
     /// Sets which buttons are down on controller 0 or 1, as bits from
@@ -151,22 +201,31 @@ impl Machine {
 }
 
 /// A copy of a page of memory to the PPU's sprite memory, started by writing to $4014.
-#[derive(Clone, Copy)]
 struct SpriteDma {
     page: u8,
-    state: DmaState,
+    index: u8,
+    /// Read, but not yet written.
+    value: Option<u8>,
+    /// The CPU was stopped for this, which takes a cycle.
+    stopped: bool,
 }
 
-#[derive(Clone, Copy)]
-enum DmaState {
+/// Reading a byte for the APU's sample channel.
+#[derive(Clone, Copy, PartialEq)]
+enum SampleDma {
+    /// Has to stop the CPU, unless sprite DMA has already done so.
     Waiting,
-    Read(u8),
-    Write(u8, u8),
+    /// One more cycle that does nothing.
+    Stopped,
+    Ready,
 }
 
-impl SpriteDma {
-    fn next(self, state: DmaState) -> Self {
-        SpriteDma { state, ..self }
+impl SampleDma {
+    fn next(self) -> Self {
+        match self {
+            SampleDma::Waiting => SampleDma::Stopped,
+            _ => SampleDma::Ready,
+        }
     }
 }
 
@@ -174,17 +233,34 @@ struct Memory {
     ram: [u8; 0x800],
     cartridge: Cartridge,
     ppu: Ppu,
+    apu: Apu,
     controllers: [Controller; 2],
     /// The last value on the data bus, which is what reading an unused address gives.
     open_bus: u8,
     cycle: u64,
     sprite_dma: Option<SpriteDma>,
+    sample_dma: Option<SampleDma>,
+    /// The controllers only see this at the end of each read cycle.
+    strobe: bool,
 }
 
 impl Memory {
     fn run_ppu(&mut self, dots: u32) {
         for _ in 0..dots {
             self.ppu.tick(&mut self.cartridge);
+        }
+    }
+
+    /// DMA reads in even cycles and writes in odd ones.
+    fn is_read_cycle(&self) -> bool {
+        self.cycle.is_multiple_of(2)
+    }
+
+    fn fetch_sample(&mut self) {
+        self.sample_dma = None;
+        if let Some((_, addr)) = self.apu.fetch() {
+            let value = self.read(addr);
+            self.apu.supply(value);
         }
     }
 
@@ -199,6 +275,10 @@ impl Memory {
 
 impl Bus for Memory {
     fn read(&mut self, addr: u16) -> u8 {
+        if addr == 0x4015 {
+            // This register is inside the CPU chip, so its value never reaches the outer bus.
+            return self.apu.read_status() | (self.open_bus & 0x20);
+        }
         self.open_bus = match addr {
             0x2000..0x4000 => self.ppu.read(addr % 8, &mut self.cartridge),
             // The controllers only drive the lowest bits.
@@ -206,7 +286,6 @@ impl Bus for Memory {
                 let controller = &mut self.controllers[addr as usize - 0x4016];
                 (self.open_bus & 0xE0) | controller.read(self.cycle)
             }
-            // The APU doesn't exist yet.
             _ => self.lookup(addr).unwrap_or(self.open_bus),
         };
         self.open_bus
@@ -220,15 +299,15 @@ impl Bus for Memory {
             0x4014 => {
                 self.sprite_dma = Some(SpriteDma {
                     page: value,
-                    state: DmaState::Waiting,
+                    index: 0,
+                    value: None,
+                    stopped: false,
                 });
             }
             0x4016 => {
-                for controller in &mut self.controllers {
-                    controller.set_strobe(value & 1 != 0);
-                }
+                self.strobe = value & 1 != 0;
             }
-            0x4000..0x4020 => {}
+            0x4000..0x4020 => self.apu.write(addr, value, self.is_read_cycle()),
             _ => self.cartridge.cpu_write(addr, value, self.cycle),
         }
     }

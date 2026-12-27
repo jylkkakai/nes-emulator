@@ -26,8 +26,10 @@ impl Controller {
         if self.strobe || on {
             self.shifter = self.buttons;
         }
+        if on {
+            self.last_read = None;
+        }
         self.strobe = on;
-        self.last_read = None;
     }
 
     /// The next button, in bit 0. Reads in consecutive CPU cycles are one long read for the
