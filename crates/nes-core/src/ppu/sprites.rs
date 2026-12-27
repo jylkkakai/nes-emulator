@@ -234,9 +234,15 @@ impl Ppu {
         let start = index * 4;
         self.sprites.bus = self.sprites.found[start + step.min(3)];
         match step {
+            0 => cartridge.ppu_address(self.tile_address()),
             // Two nametable fetches that nothing uses.
             1 | 3 => {
-                self.fetch(0x2000 | (self.v & 0x0FFF), cartridge);
+                self.fetch(self.tile_address(), cartridge);
+            }
+            4 => {
+                let [y, tile, attributes] =
+                    [0, 1, 2].map(|offset| self.sprites.found[start + offset]);
+                cartridge.ppu_address(self.sprite_pattern_address(y, tile, attributes));
             }
             5 | 7 => {
                 let [y, tile, attributes, x] =

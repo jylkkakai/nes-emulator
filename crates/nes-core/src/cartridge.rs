@@ -2,6 +2,7 @@
 
 mod header;
 mod mapper;
+mod mmc3;
 #[cfg(test)]
 mod tests;
 
@@ -152,7 +153,9 @@ impl Cartridge {
                 self.layout = self.mapper.layout(&self.header);
             }
             0x6000..0x8000 => {
-                if let Some(offset) = self.ram_offset(addr) {
+                if let Some(offset) = self.ram_offset(addr)
+                    && !self.layout.ram_protected
+                {
                     self.prg_ram[offset] = value;
                     self.ram_changed = true;
                 }
@@ -179,6 +182,20 @@ impl Cartridge {
             let offset = self.chr_offset(addr);
             self.chr[offset] = value;
         }
+    }
+
+    /// The PPU puts this address on its bus. Some mappers watch for changes.
+    pub fn ppu_address(&mut self, addr: u16) {
+        self.mapper.ppu_address(addr);
+    }
+
+    pub fn end_cpu_cycle(&mut self) {
+        self.mapper.end_cpu_cycle();
+    }
+
+    /// State of the interrupt line to the CPU.
+    pub fn irq(&self) -> bool {
+        self.mapper.irq()
     }
 
     fn chr_offset(&self, addr: u16) -> usize {

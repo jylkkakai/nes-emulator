@@ -327,3 +327,91 @@ fn saves_need_a_battery_and_the_right_size() {
     assert!(c.load_save(&save));
     assert_eq!(c.cpu_read(0x6001), Some(7));
 }
+
+fn mmc3(c: &mut Cartridge, register: u8, bank: u8) {
+    c.cpu_write(0x8000, register, 0);
+    c.cpu_write(0x8001, bank, 0);
+}
+
+#[test]
+fn mmc3_banks() {
+    let mut c = banked(4, 8, 8);
+    for (register, bank) in [21, 31, 40, 41, 42, 43, 5, 6].into_iter().enumerate() {
+        mmc3(&mut c, register as u8, bank);
+    }
+    // 2 KiB banks ignore the lowest bit.
+    assert_eq!(chr(&c), [20, 21, 30, 31, 40, 41, 42, 43]);
+    assert_eq!(prg(&c), [5, 6, 14, 15]);
+    c.cpu_write(0x9FFE, 0xC0, 0);
+    assert_eq!(chr(&c), [40, 41, 42, 43, 20, 21, 30, 31]);
+    assert_eq!(prg(&c), [14, 6, 5, 15]);
+}
+
+#[test]
+fn mmc3_mirroring_and_ram() {
+    let mut c = banked(4, 2, 1);
+    c.cpu_write(0xA000, 0, 0);
+    assert_eq!(c.nametable_index(0x2400), 0x400);
+    c.cpu_write(0xA000, 1, 0);
+    assert_eq!(c.nametable_index(0x2400), 0x000);
+
+    c.cpu_write(0x6000, 0xA5, 0);
+    c.cpu_write(0xA001, 0xC0, 0);
+    c.cpu_write(0x6000, 0x11, 0);
+    assert_eq!(c.cpu_read(0x6000), Some(0xA5));
+    c.cpu_write(0xA001, 0x00, 0);
+    assert_eq!(c.cpu_read(0x6000), None);
+}
+
+/// Counts once: the address line is low for long enough and then high.
+fn count_line(c: &mut Cartridge) {
+    c.ppu_address(0x0000);
+    (0..3).for_each(|_| c.end_cpu_cycle());
+    c.ppu_address(0x1000);
+}
+
+#[test]
+fn mmc3_interrupts() {
+    let mut c = banked(4, 2, 1);
+    c.cpu_write(0xC000, 2, 0);
+    c.cpu_write(0xC001, 0, 0);
+    c.cpu_write(0xE001, 0, 0);
+    let mut requests = Vec::new();
+    for _ in 0..6 {
+        count_line(&mut c);
+        requests.push(c.irq());
+        // Switches off and on again, which also ends the request.
+        c.cpu_write(0xE000, 0, 0);
+        assert!(!c.irq());
+        c.cpu_write(0xE001, 0, 0);
+    }
+    assert_eq!(requests, [false, false, true, false, false, true]);
+
+    // A short pause doesn't count.
+    count_line(&mut c);
+    for _ in 0..9 {
+        c.ppu_address(0x0000);
+        (0..2).for_each(|_| c.end_cpu_cycle());
+        c.ppu_address(0x1000);
+    }
+    assert!(!c.irq());
+}
+
+/// Which counts out of four from 0 request an interrupt, for a chip of this submapper.
+fn zero_requests(submapper: u8) -> [bool; 4] {
+    let header = [2, 1, 0x40, 8, submapper << 4, 0, 0, 0, 0, 0, 0, 0];
+    let mut c = Cartridge::from_bytes(&file(header, 0xA000)).unwrap();
+    c.cpu_write(0xC001, 0, 0);
+    [(); 4].map(|_| {
+        c.cpu_write(0xE000, 0, 0);
+        c.cpu_write(0xE001, 0, 0);
+        count_line(&mut c);
+        c.irq()
+    })
+}
+
+#[test]
+fn mmc3_versions_differ_when_counting_from_0() {
+    assert_eq!(zero_requests(0), [true; 4]);
+    assert_eq!(zero_requests(4), [true, false, false, false]);
+}

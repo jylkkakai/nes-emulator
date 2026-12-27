@@ -152,8 +152,12 @@ impl Ppu {
         if self.fetching() {
             self.background_dot(cartridge);
             self.sprite_dot(cartridge);
-        } else if self.dot == 257 {
-            self.sprites.clear_line();
+        } else {
+            // The bus shows where the CPU will read or write next.
+            cartridge.ppu_address(self.v & 0x3FFF);
+            if self.dot == 257 {
+                self.sprites.clear_line();
+            }
         }
         if self.line < HEIGHT as u16 && (1..=WIDTH as u16).contains(&self.dot) {
             self.draw_pixel();

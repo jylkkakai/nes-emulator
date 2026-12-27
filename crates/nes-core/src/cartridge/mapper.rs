@@ -1,6 +1,7 @@
 //! Bank switching. A mapper holds only its registers, and works out from them which parts of the
 //! cartridge's memory the console sees.
 
+use super::mmc3::Mmc3;
 use super::{Header, LoadError, Mirroring};
 
 /// Units of the banks in [`Layout`].
@@ -16,6 +17,8 @@ pub(super) struct Layout {
     pub chr: [usize; 8],
     /// The 8 KiB bank of RAM at 0x6000, if it is switched on.
     pub ram: Option<usize>,
+    /// Writes to the RAM do nothing.
+    pub ram_protected: bool,
     pub mirroring: Mirroring,
 }
 
@@ -29,6 +32,8 @@ pub(super) enum Mapper {
     Uxrom { bank: u8 },
     /// Mapper 3: 8 KiB of CHR.
     Cnrom { bank: u8 },
+    /// Mapper 4.
+    Mmc3(Mmc3),
     /// Mapper 7: 32 KiB of PRG, and a choice of one of the two nametables.
     Axrom { register: u8 },
 }
@@ -46,6 +51,7 @@ impl Mapper {
             1 => Ok(Mapper::Mmc1(Mmc1::new())),
             2 => Ok(Mapper::Uxrom { bank: 0 }),
             3 => Ok(Mapper::Cnrom { bank: 0 }),
+            4 => Ok(Mapper::Mmc3(Mmc3::new(header))),
             7 => Ok(Mapper::Axrom { register: 0 }),
             other => Err(LoadError::UnsupportedMapper(other)),
         }
@@ -67,8 +73,27 @@ impl Mapper {
             Mapper::Nrom => {}
             Mapper::Mmc1(mmc1) => mmc1.write(addr, value, cycle),
             Mapper::Uxrom { bank } | Mapper::Cnrom { bank } => *bank = value,
+            Mapper::Mmc3(mmc3) => mmc3.write(addr, value),
             Mapper::Axrom { register } => *register = value,
         }
+    }
+
+    /// The PPU puts this address on its bus.
+    pub(super) fn ppu_address(&mut self, addr: u16) {
+        if let Mapper::Mmc3(mmc3) = self {
+            mmc3.ppu_address(addr);
+        }
+    }
+
+    pub(super) fn end_cpu_cycle(&mut self) {
+        if let Mapper::Mmc3(mmc3) = self {
+            mmc3.end_cpu_cycle();
+        }
+    }
+
+    /// State of the interrupt line to the CPU.
+    pub(super) fn irq(&self) -> bool {
+        matches!(self, Mapper::Mmc3(mmc3) if mmc3.irq)
     }
 
     pub(super) fn layout(&self, header: &Header) -> Layout {
@@ -77,6 +102,7 @@ impl Mapper {
             prg: [0, 1, 2, 3],
             chr: std::array::from_fn(|i| i),
             ram: Some(0),
+            ram_protected: false,
             mirroring: header.mirroring,
         };
         match *self {
@@ -90,6 +116,7 @@ impl Mapper {
                 chr: std::array::from_fn(|i| bank as usize * 8 + i),
                 ..fixed
             },
+            Mapper::Mmc3(ref mmc3) => mmc3.layout(header),
             Mapper::Axrom { register } => Layout {
                 prg: prg_32k(register as usize & 0x0F),
                 mirroring: if register & 0x10 != 0 {
@@ -191,6 +218,7 @@ impl Mmc1 {
             prg,
             chr: std::array::from_fn(|i| chr_4k[i / 4] * 4 + i % 4),
             ram: (self.prg & 0x10 == 0).then_some(ram),
+            ram_protected: false,
             mirroring: match self.control & 3 {
                 0 => Mirroring::SingleLow,
                 1 => Mirroring::SingleHigh,

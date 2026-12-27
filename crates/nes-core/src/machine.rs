@@ -50,8 +50,9 @@ impl Machine {
         self.memory.run_ppu(DOTS_BEFORE_ACCESS);
         self.access();
         self.memory.run_ppu(DOTS_AFTER_ACCESS);
-        self.cpu
-            .sample_interrupts(self.memory.apu.irq(), self.memory.ppu.nmi());
+        self.memory.cartridge.end_cpu_cycle();
+        let irq = self.memory.apu.irq() || self.memory.cartridge.irq();
+        self.cpu.sample_interrupts(irq, self.memory.ppu.nmi());
         // The CPU sees interrupts from the APU one cycle late, so this comes after.
         self.memory.apu.tick(self.memory.is_read_cycle());
         if self.memory.is_read_cycle() {

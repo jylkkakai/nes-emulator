@@ -52,10 +52,13 @@ impl Ppu {
                 self.background.load();
             }
         }
-        // Each access takes two dots, and the data arrives in the second one.
+        // Each access takes two dots: the address goes out in the first one, and the data arrives
+        // in the second one.
         match dot {
             1..=256 | 321..=336 => match dot % 8 {
-                2 => self.background.tile = self.fetch(0x2000 | (self.v & 0x0FFF), cartridge),
+                1 => cartridge.ppu_address(self.tile_address()),
+                5 => cartridge.ppu_address(self.pattern_address()),
+                2 => self.background.tile = self.fetch(self.tile_address(), cartridge),
                 4 => {
                     let v = self.v;
                     let addr = 0x23C0 | (v & 0x0C00) | (v >> 4 & 0x38) | (v >> 2 & 0x07);
@@ -72,9 +75,12 @@ impl Ppu {
                 }
                 _ => {}
             },
+            337 => cartridge.ppu_address(self.tile_address()),
+            // Visible lines start with a pause, but the address is already that of a pattern.
+            0 if self.line != PRE_RENDER_LINE => cartridge.ppu_address(self.pattern_address()),
             // Two fetches that nothing uses.
             338 | 340 => {
-                self.fetch(0x2000 | (self.v & 0x0FFF), cartridge);
+                self.fetch(self.tile_address(), cartridge);
             }
             257 => self.v = (self.v & !0x041F) | (self.t & 0x041F),
             280..=304 if self.line == PRE_RENDER_LINE => {
@@ -82,6 +88,10 @@ impl Ppu {
             }
             _ => {}
         }
+    }
+
+    pub(super) fn tile_address(&self) -> u16 {
+        0x2000 | (self.v & 0x0FFF)
     }
 
     fn pattern_address(&self) -> u16 {
