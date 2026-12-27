@@ -1,0 +1,9 @@
+# Programs from roms.txt that do not pass yet.
+
+# Need the APU, phase 4.
+instr_misc/rom_singles/04-dummy_reads_apu.nes
+instr_timing/rom_singles/1-instr_timing.nes
+instr_timing/rom_singles/2-branch_timing.nes
+
+# Expects the random colours that its author's own console had at power-on.
+blargg_ppu_tests_2005.09.15b/power_up_palette.nes

@@ -45,6 +45,8 @@ pub struct Cartridge {
     header: Header,
     prg_rom: Vec<u8>,
     prg_ram: Vec<u8>,
+    /// CHR ROM, or RAM if the header has no ROM.
+    chr: Vec<u8>,
 }
 
 impl Cartridge {
@@ -57,6 +59,11 @@ impl Cartridge {
         if header.prg_rom_size > 0x8000 {
             return Err(LoadError::BadHeader(
                 "mapper 0 has at most 32 KiB of PRG ROM",
+            ));
+        }
+        if header.chr_rom_size > 0x2000 {
+            return Err(LoadError::BadHeader(
+                "mapper 0 has at most 8 KiB of CHR ROM",
             ));
         }
 
@@ -76,7 +83,13 @@ impl Cartridge {
             // A trainer is a patch that appears at 0x7000.
             prg_ram[0x1000..0x1000 + TRAINER_SIZE].copy_from_slice(&file[header::SIZE..prg_start]);
         }
+        let chr = if header.chr_rom_size > 0 {
+            file[prg_end..expected].to_vec()
+        } else {
+            vec![0; header.chr_ram_size.min(0x2000)]
+        };
         Ok(Cartridge {
+            chr,
             prg_rom: file[prg_start..prg_end].to_vec(),
             prg_ram,
             header,
@@ -102,6 +115,31 @@ impl Cartridge {
         if (0x6000..0x8000).contains(&addr) && !self.prg_ram.is_empty() {
             let index = (addr as usize - 0x6000) % self.prg_ram.len();
             self.prg_ram[index] = value;
+        }
+    }
+
+    /// Pattern data, at 0 to 0x1FFF.
+    pub fn ppu_read(&self, addr: u16) -> u8 {
+        if self.chr.is_empty() {
+            return 0;
+        }
+        self.chr[addr as usize % self.chr.len()]
+    }
+
+    pub fn ppu_write(&mut self, addr: u16, value: u8) {
+        if self.header.chr_rom_size == 0 && !self.chr.is_empty() {
+            let index = addr as usize % self.chr.len();
+            self.chr[index] = value;
+        }
+    }
+
+    /// Where in video RAM a nametable address (0x2000 to 0x3FFF) is.
+    pub fn nametable_index(&self, addr: u16) -> usize {
+        let addr = addr as usize & 0x0FFF;
+        match self.header.mirroring {
+            Mirroring::Horizontal => (addr >> 1 & 0x400) | (addr & 0x3FF),
+            Mirroring::Vertical => addr & 0x7FF,
+            Mirroring::FourScreen => addr,
         }
     }
 }

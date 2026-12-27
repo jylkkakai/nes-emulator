@@ -6,3 +6,4 @@ license.workspace = true
 
 [dependencies]
 nes-core = { path = "../nes-core" }
+nes-files = { path = "../nes-files" }

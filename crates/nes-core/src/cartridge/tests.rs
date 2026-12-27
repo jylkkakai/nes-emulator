@@ -107,6 +107,32 @@ fn trainer_goes_to_0x7000_and_moves_the_rom() {
 }
 
 #[test]
+fn chr_rom_is_read_only_and_chr_ram_is_not() {
+    let mut data = file([1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0x6000);
+    let mut c = Cartridge::from_bytes(&data).unwrap();
+    c.ppu_write(0x0100, 0xA5);
+    assert_eq!(c.ppu_read(0x0100), 0x41);
+
+    data[5] = 0;
+    let mut c = Cartridge::from_bytes(&data).unwrap();
+    assert_eq!(c.ppu_read(0x0100), 0);
+    c.ppu_write(0x0100, 0xA5);
+    assert_eq!(c.ppu_read(0x0100), 0xA5);
+}
+
+#[test]
+fn nametable_layouts() {
+    let layout = |flags| {
+        let data = file([1, 1, flags, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0x6000);
+        let c = Cartridge::from_bytes(&data).unwrap();
+        [0x2001, 0x2401, 0x2801, 0x3C01].map(|addr| c.nametable_index(addr))
+    };
+    assert_eq!(layout(0), [0x001, 0x001, 0x401, 0x401]);
+    assert_eq!(layout(1), [0x001, 0x401, 0x001, 0x401]);
+    assert_eq!(layout(8), [0x001, 0x401, 0x801, 0xC01]);
+}
+
+#[test]
 fn unsupported_mapper() {
     let data = file([1, 0, 0x50, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0x4000);
     assert_eq!(
@@ -151,6 +177,11 @@ fn random_headers_never_panic() {
                 c.cpu_write(addr, 1);
                 c.cpu_read(addr);
             }
+            for addr in [0, 0x1FFF] {
+                c.ppu_write(addr, 1);
+                c.ppu_read(addr);
+            }
+            assert!(c.nametable_index(0x3FFF) < 0x1000);
         }
     }
     assert!(loaded > 1000, "only {loaded} headers were valid");

@@ -3,9 +3,11 @@
 use super::decode::Op;
 use super::{Cpu, FLAG_B, FLAG_C, FLAG_D, FLAG_I, FLAG_N, FLAG_U, FLAG_V, FLAG_Z};
 
-/// ANE and LXA mix in a value that varies between chips and with temperature. This is the one
-/// that the SingleStepTests data uses.
-const UNSTABLE_MAGIC: u8 = 0xEE;
+/// ANE and LXA mix in a value that varies between chips and with temperature. For ANE this is the
+/// one that the SingleStepTests data uses, and for LXA the one that blargg's instr_test-v5 found
+/// on a real NES.
+const ANE_MAGIC: u8 = 0xEE;
+const LXA_MAGIC: u8 = 0xFF;
 
 impl Cpu {
     pub(super) fn flag(&self, flag: u8) -> bool {
@@ -103,9 +105,9 @@ impl Cpu {
                 self.regs.a = self.shift_right(masked, false);
             }
             Op::Arr => self.arr(value),
-            Op::Ane => self.load_a((self.regs.a | UNSTABLE_MAGIC) & self.regs.x & value),
+            Op::Ane => self.load_a((self.regs.a | ANE_MAGIC) & self.regs.x & value),
             Op::Lxa => {
-                self.load_a((self.regs.a | UNSTABLE_MAGIC) & value);
+                self.load_a((self.regs.a | LXA_MAGIC) & value);
                 self.regs.x = self.regs.a;
             }
             Op::Sbx => {

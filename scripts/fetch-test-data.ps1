@@ -24,6 +24,9 @@ Get-Suite 'singlestep' 'https://github.com/SingleStepTests/65x02.git' '2f6980a2d
     '/LICENSE', '/nes6502/v1/')
 
 Get-Suite 'nes-test-roms' 'https://github.com/christopherpow/nes-test-roms.git' '95d8f621ae55cee0d09b91519a8989ae0e64753b' @(
-    '/other/nestest.nes', '/other/nestest.log', '/other/nestest.txt')
+    '/other/nestest.*', '/blargg_ppu_tests_2005.09.15b/', '/branch_timing_tests/', '/cpu_dummy_writes/',
+    '/cpu_exec_space/', '/cpu_reset/', '/cpu_timing_test6/', '/instr_misc/', '/instr_test-v5/', '/instr_timing/',
+    '/oam_read/', '/oam_stress/', '/ppu_open_bus/', '/ppu_vbl_nmi/', '/scanline/', '/sprite_hit_tests_2005.10.05/',
+    '/sprite_overflow_tests/', '/vbl_nmi_timing/')
 
 Write-Host 'Test data ready.'

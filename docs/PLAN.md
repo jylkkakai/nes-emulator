@@ -27,8 +27,8 @@ so a browser version stays possible.
 | `nes-app` | The emulator in a window: video, sound, input |
 | `nes-headless` | Command-line runner: run N frames, press buttons, dump memory, trace, picture or sound |
 
-File code (saves, PNG, WAV) will go in a fourth crate, `nes-files`, shared by the last two. `nes-app` and
-`nes-files` are added when a phase needs them.
+File code (loading ROMs, PNG, later saves and WAV) is in a fourth crate, `nes-files`, shared by the last
+two. `nes-app` is added in phase 3.
 
 ### Reused from `c64-emulator`
 
@@ -47,7 +47,7 @@ We copy code rather than share a crate, so that neither project can break the ot
 |---|---|---|---|
 | 0 | Workspace, headless runner, test download script, GitHub Actions | `cargo test`, `clippy` and `fmt` checks run locally | done |
 | 1 | CPU, RAM, iNES and NES 2.0 headers, mapper 0 | SingleStepTests `nes6502` passes for every opcode, or exceptions are documented; `nestest` matches all 8,991 lines of its log, except the PPU column | done |
-| 2 | PPU registers, VBlank and NMI, backgrounds, scrolling, sprites, OAM DMA, controllers | PPU column of `nestest` matches; `ppu_vbl_nmi`, sprite hit and sprite overflow tests pass | |
+| 2 | PPU registers, VBlank and NMI, backgrounds, scrolling, sprites, OAM DMA, controllers | PPU column of `nestest` matches; `ppu_vbl_nmi`, sprite hit and sprite overflow tests pass | done |
 | 3 | Window, keyboard input, frame pacing, mappers 1, 2, 3 and 7, battery saves | `instr_test-v5` passes; homebrew games for these mappers are playable | |
 | 4 | APU: pulse, triangle, noise, DMC, mixer, frame counter and IRQs, sound output | `apu_test`, `blargg_apu`, `dmc_tests` and `cpu_interrupts_v2` pass; pitch is measured from rendered sound; a listening check | |
 | 5 | Mapper 4 (MMC3) with scanline IRQ, gamepad, save states | `mmc3_test_2` passes for the common chip revision; a restored state continues exactly like the original run | |
@@ -66,7 +66,7 @@ Phases 0-3 give silent, playable games. Phase 5 completes the first version. Pha
 3. **Test ROMs:** run without a window. Newer ones report through memory: `$DE $B0 $61` at `$6001`
    marks the result at `$6000` as valid, where `$80` is running, `$81` asks for a reset, 0 is a pass and
    anything else a failure. Text starts at `$6004`. Older ones only draw their result, so for those we
-   compare the picture.
+   look for the word on the screen.
 4. **Pictures:** selected frames compared with approved ones. A person looks at each picture before it
    is approved; a new picture isn't correct just because our emulator drew it.
 5. **Sound:** pitch and level measured from rendered sound, and compared with approved recordings.
@@ -76,8 +76,8 @@ Phases 0-3 give silent, playable games. Phase 5 completes the first version. Pha
 
 ### Rules
 
-- `tests/roms.txt` lists every test ROM with how to read its result; `tests/roms-failing.txt` lists known
-  failures. A new failure breaks the build, and so does a listed failure that starts to pass, so the list
+- `crates/nes-core/tests/roms.txt` lists every test ROM with how to read its result; `roms-failing.txt`
+  next to it lists known failures. A new failure breaks the build, and so does a listed failure that starts to pass, so the list
   stays true.
 - Every test ROM has a cycle limit, so a hang counts as a failure.
 - If test data is missing, tests fail with a message to run the download script. They never pass silently.
@@ -101,8 +101,24 @@ line that differs. Mesen is needed only for this.
 All 2,560,000 SingleStepTests cases pass, also when RDY holds the CPU at random. Not covered by them:
 
 - SHA, SHX, SHY and TAS while RDY holds the CPU: carried over from the C64, not checked for the NES.
-- ANE and LXA depend on a constant that varies between chips. We use 0xEE, as SingleStepTests does; other
-  test ROMs may expect another value.
+- ANE and LXA depend on a constant that varies between chips. For ANE we use 0xEE, as SingleStepTests
+  does. For LXA we use 0xFF, which `instr_test-v5` expects from a real NES, so our SingleStepTests check
+  has an exception for it.
+
+## Known PPU gaps
+
+Of the 72 programs in `roms.txt`, 68 pass. Three of the others need the APU. The last one,
+`power_up_palette`, expects the random colours that its author's own console had at power-on.
+
+AccuracyCoin passes 101 of 147, with no APU yet. It isn't part of the automatic tests until phase 6. Its
+remaining PPU failures are in the pages for rendering edge cases. Known simplifications:
+
+- Writes to $2006 change the address at once, and turning the picture on or off takes one dot. Both take
+  a few dots on the real chip.
+- Turning the picture off in the middle of a line doesn't corrupt sprite memory.
+- Sprites left over from the line before the picture never show up on line 0.
+- After power-on, the PPU accepts writes at once. The real one ignores some of them for the first frame.
+- The CPU and PPU clocks always start in the same position to each other. On a real console it varies.
 
 ## Test data
 

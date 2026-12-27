@@ -195,7 +195,13 @@ impl Cpu {
 
     /// Runs one clock cycle.
     pub fn tick(&mut self, bus: &mut impl Bus, pins: Pins) {
-        if pins.rdy || self.next_is_write() {
+        self.access(bus, pins.rdy);
+        self.sample_interrupts(pins.irq, pins.nmi);
+    }
+
+    /// The first part of a cycle: its bus access.
+    pub(crate) fn access(&mut self, bus: &mut impl Bus, rdy: bool) {
+        if rdy || self.next_is_write() {
             // Interrupts are polled just before an instruction's last cycle, so each cycle that
             // turns out to be the last uses the lines and I flag as they were before it.
             let poll = self.poll();
@@ -210,11 +216,15 @@ impl Cpu {
             // is the one that the next cycle would make.
             self.clone().step(bus, false);
         }
-        self.irq_sampled = pins.irq;
-        if pins.nmi && !self.nmi_line {
+    }
+
+    /// The end of a cycle, when the CPU looks at the interrupt lines.
+    pub(crate) fn sample_interrupts(&mut self, irq: bool, nmi: bool) {
+        self.irq_sampled = irq;
+        if nmi && !self.nmi_line {
             self.nmi_pending = true;
         }
-        self.nmi_line = pins.nmi;
+        self.nmi_line = nmi;
     }
 
     /// Whether an interrupt is waiting.

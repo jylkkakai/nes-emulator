@@ -2,7 +2,7 @@
 //! access made on every single cycle.
 
 use nes_core::bus::Bus;
-use nes_core::cpu::{Cpu, Pins, Registers};
+use nes_core::cpu::{Cpu, FLAG_N, FLAG_Z, Pins, Registers};
 use serde::Deserialize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -122,7 +122,16 @@ fn run(case: &Case, bus: &mut Recorder, stall: &mut Option<u32>) -> Result<(), S
     if !cpu.at_instruction_start() && !cpu.is_jammed() {
         return Err("the instruction took too many cycles".into());
     }
-    let expected = case.expected.registers();
+    let mut expected = case.expected.registers();
+    if case.cycles[0].1 == 0xAB {
+        // Our constant for LXA is 0xFF, and the test data's is 0xEE.
+        let value = case.cycles[1].1;
+        (expected.a, expected.x) = (value, value);
+        expected.p = (expected.p & !(FLAG_N | FLAG_Z)) | (value & FLAG_N);
+        if value == 0 {
+            expected.p |= FLAG_Z;
+        }
+    }
     if cpu.registers() != expected {
         return Err(format!(
             "registers\n  got      {:02X?}\n  expected {:02X?}",
