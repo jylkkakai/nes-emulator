@@ -1,0 +1,12 @@
+[workspace]
+resolver = "3"
+members = ["crates/nes-core", "crates/nes-headless"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+# The CPU suites run millions of instructions, so optimise debug and test builds too.
+[profile.dev]
+opt-level = 2

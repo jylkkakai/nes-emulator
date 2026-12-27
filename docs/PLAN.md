@@ -27,7 +27,8 @@ so a browser version stays possible.
 | `nes-app` | The emulator in a window: video, sound, input |
 | `nes-headless` | Command-line runner: run N frames, press buttons, dump memory, trace, picture or sound |
 
-File code (ROMs, saves, PNG, WAV) goes in a fourth crate, `nes-files`, shared by the last two.
+File code (saves, PNG, WAV) will go in a fourth crate, `nes-files`, shared by the last two. `nes-app` and
+`nes-files` are added when a phase needs them.
 
 ### Reused from `c64-emulator`
 
@@ -44,8 +45,8 @@ We copy code rather than share a crate, so that neither project can break the ot
 
 | # | Build | Done when | Status |
 |---|---|---|---|
-| 0 | Workspace, headless runner, test download script, GitHub Actions | `cargo test`, `clippy` and `fmt` checks run locally | |
-| 1 | CPU, RAM, iNES and NES 2.0 headers, mapper 0 | SingleStepTests `nes6502` passes for every opcode, or exceptions are documented; `nestest` matches all 8,991 lines of its log, except the PPU column | |
+| 0 | Workspace, headless runner, test download script, GitHub Actions | `cargo test`, `clippy` and `fmt` checks run locally | done |
+| 1 | CPU, RAM, iNES and NES 2.0 headers, mapper 0 | SingleStepTests `nes6502` passes for every opcode, or exceptions are documented; `nestest` matches all 8,991 lines of its log, except the PPU column | done |
 | 2 | PPU registers, VBlank and NMI, backgrounds, scrolling, sprites, OAM DMA, controllers | PPU column of `nestest` matches; `ppu_vbl_nmi`, sprite hit and sprite overflow tests pass | |
 | 3 | Window, keyboard input, frame pacing, mappers 1, 2, 3 and 7, battery saves | `instr_test-v5` passes; homebrew games for these mappers are playable | |
 | 4 | APU: pulse, triangle, noise, DMC, mixer, frame counter and IRQs, sound output | `apu_test`, `blargg_apu`, `dmc_tests` and `cpu_interrupts_v2` pass; pitch is measured from rendered sound; a listening check | |
@@ -94,6 +95,14 @@ line that differs. Mesen is needed only for this.
 - Sound has no clicks or drop-outs over ten minutes.
 - Battery saves survive a restart.
 - Each supported mapper has at least one game that plays, recorded in `docs/COMPATIBILITY.md`.
+
+## Known CPU gaps
+
+All 2,560,000 SingleStepTests cases pass, also when RDY holds the CPU at random. Not covered by them:
+
+- SHA, SHX, SHY and TAS while RDY holds the CPU: carried over from the C64, not checked for the NES.
+- ANE and LXA depend on a constant that varies between chips. We use 0xEE, as SingleStepTests does; other
+  test ROMs may expect another value.
 
 ## Test data
 
