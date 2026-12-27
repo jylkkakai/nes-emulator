@@ -6,8 +6,9 @@ use crate::audio::Audio;
 use crate::native;
 use crate::pacing::Pacing;
 use crate::session::Session;
+use nes_core::machine::Machine;
 use nes_core::ppu::{HEIGHT, WIDTH};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -15,16 +16,21 @@ use std::time::{Duration, Instant};
 
 /// Battery RAM is written this often while a game changes it, in case the computer crashes.
 const SAVE_INTERVAL: Duration = Duration::from_secs(5);
+/// Longer than the above, so that the message stays while saving keeps failing.
+const MESSAGE_TIME: Duration = Duration::from_secs(6);
 
 pub enum Command {
     Reset,
+    SaveState,
+    LoadState,
     Open(PathBuf),
 }
 
 /// What the window tells the game.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct Controls {
-    pub buttons: u8,
+    /// For both controllers.
+    pub buttons: [u8; 2],
     pub paused: bool,
     pub fast: bool,
     pub muted: bool,
@@ -38,7 +44,19 @@ struct Shared {
     picture: Vec<u16>,
     pictures: u64,
     name: String,
-    error: Option<String>,
+    /// What has just happened or gone wrong.
+    message: Option<(String, Instant)>,
+}
+
+impl Shared {
+    fn show(&mut self, machine: &Machine) {
+        self.picture.copy_from_slice(machine.ppu().picture());
+        self.pictures += 1;
+    }
+
+    fn tell(&mut self, message: String) {
+        self.message = Some((message, Instant::now()));
+    }
 }
 
 pub struct Player {
@@ -56,7 +74,7 @@ impl Player {
             picture: vec![0x0F; WIDTH * HEIGHT],
             pictures: 0,
             name: session.name().into(),
-            error: None,
+            message: None,
         };
         let shared = Arc::new((Mutex::new(shared), Condvar::new()));
         let (commands, receiver) = channel();
@@ -103,10 +121,15 @@ impl Player {
         true
     }
 
-    /// The game's name, and what last went wrong.
+    /// The game's name, and what has just happened or gone wrong.
     pub fn status(&self) -> (String, Option<String>) {
         let shared = self.shared();
-        (shared.name.clone(), shared.error.clone())
+        let message = shared
+            .message
+            .as_ref()
+            .filter(|(_, time)| time.elapsed() < MESSAGE_TIME)
+            .map(|(message, _)| message.clone());
+        (shared.name.clone(), message)
     }
 
     /// Ends the game and writes its save file.
@@ -140,24 +163,22 @@ fn run(
     loop {
         pacing.wait();
         for command in commands.try_iter() {
-            match command {
-                Command::Reset => session.machine.reset(),
-                Command::Open(rom) => {
-                    // The old game's file must be complete first: it may be the same game.
-                    let result = session.write_save().and_then(|()| Session::start(&rom));
-                    let mut shared = shared.0.lock().unwrap();
-                    match result {
-                        Ok(new) => {
-                            session = new;
-                            shared.name = session.name().into();
-                            shared.error = None;
-                            if let Some(audio) = &audio {
-                                session.machine.set_sample_rate(audio.sample_rate());
-                            }
-                        }
-                        Err(e) => shared.error = Some(e),
-                    }
+            let result = match command {
+                Command::Reset => {
+                    session.machine.reset();
+                    Ok(None)
                 }
+                Command::SaveState => session.save_state().map(Some),
+                Command::LoadState => session.load_state().map(Some),
+                Command::Open(rom) => open(&mut session, &rom, audio.as_ref()).map(|()| None),
+            };
+            let mut shared = shared.0.lock().unwrap();
+            shared.name = session.name().into();
+            // Also while the game is paused.
+            shared.show(&session.machine);
+            match result {
+                Ok(Some(message)) | Err(message) => shared.tell(message),
+                Ok(None) => shared.message = None,
             }
         }
         // As late as possible, so that the buttons are fresh.
@@ -170,28 +191,37 @@ fn run(
         };
         if !controls.paused {
             play(&mut session, controls, audio.as_mut());
-            let mut shared = shared.0.lock().unwrap();
-            shared
-                .picture
-                .copy_from_slice(session.machine.ppu().picture());
-            shared.pictures += 1;
+            shared.0.lock().unwrap().show(&session.machine);
         }
         shared.1.notify_all();
 
         if last_save.elapsed() > SAVE_INTERVAL {
             last_save = Instant::now();
             if let Err(e) = session.write_save() {
-                shared.0.lock().unwrap().error = Some(e);
+                shared.0.lock().unwrap().tell(e);
             }
         }
     }
     session.write_save()
 }
 
+/// Changes to another game. After an error the old one goes on.
+fn open(session: &mut Session, rom: &Path, audio: Option<&Audio>) -> Result<(), String> {
+    // The old game's file must be complete first: it may be the same game.
+    session.write_save()?;
+    *session = Session::start(rom)?;
+    if let Some(audio) = audio {
+        session.machine.set_sample_rate(audio.sample_rate());
+    }
+    Ok(())
+}
+
 /// Plays one picture, or as many as fit in the time of one.
 fn play(session: &mut Session, controls: Controls, audio: Option<&mut Audio>) {
     let machine = &mut session.machine;
-    machine.set_buttons(0, controls.buttons);
+    for (controller, buttons) in controls.buttons.into_iter().enumerate() {
+        machine.set_buttons(controller, buttons);
+    }
     let start = Instant::now();
     machine.run_frame();
     while controls.fast && start.elapsed() < Pacing::frame_time().mul_f64(0.8) {
@@ -212,7 +242,6 @@ fn play(session: &mut Session, controls: Controls, audio: Option<&mut Audio>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     /// A game that does nothing but write 0x5A to its battery RAM.
     fn game(name: &str) -> PathBuf {
@@ -282,6 +311,35 @@ mod tests {
         std::thread::sleep(Duration::from_millis(100));
         player.next_picture(&mut picture, Duration::ZERO);
         assert!(!player.next_picture(&mut picture, Duration::from_millis(200)));
+        player.stop().unwrap();
+    }
+
+    #[test]
+    fn states_are_saved_and_loaded_while_paused() {
+        let rom = game("state");
+        let state = rom.with_extension("state");
+        let _ = std::fs::remove_file(&state);
+        let mut player = Player::start(Session::start(&rom).unwrap(), false);
+        let mut picture = Vec::new();
+        assert!(player.next_picture(&mut picture, Duration::from_secs(5)));
+        let wait_for = |player: &mut Player, message: &str| {
+            let end = Instant::now() + Duration::from_secs(5);
+            while player.status().1.as_deref() != Some(message) {
+                assert!(Instant::now() < end, "{message}: {:?}", player.status());
+                player.next_picture(&mut Vec::new(), Duration::from_millis(20));
+            }
+        };
+        player.control(Controls {
+            paused: true,
+            ..Controls::default()
+        });
+        player.send(Command::LoadState);
+        wait_for(&mut player, "no state saved yet");
+        player.send(Command::SaveState);
+        wait_for(&mut player, "state saved");
+        assert!(state.exists());
+        player.send(Command::LoadState);
+        wait_for(&mut player, "state loaded");
         player.stop().unwrap();
     }
 }

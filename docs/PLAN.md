@@ -19,8 +19,8 @@ so a browser version stays possible.
 - **Deterministic:** the same ROM and input always give the same frames and sound.
 - **One owner:** a machine struct owns the chips and passes the bus into the CPU, as in `c64-emulator`.
 - **Mappers:** an enum. Each mapper holds only its registers and works out a layout from them: which
-  banks, RAM and nametables the console sees. From phase 5, mappers will also see each PPU address,
-  because MMC3 counts scanlines from it.
+  banks, RAM and nametables the console sees. Mappers also see each PPU address, because MMC3 counts
+  scanlines from it.
 
 | Crate | Contents |
 |---|---|
@@ -32,7 +32,8 @@ File code (loading ROMs, battery saves, PNG, WAV) is in a fourth crate, `nes-fil
 two.
 
 `nes-app` runs the game and its sound on a separate thread. Windows sometimes takes 0.2 seconds to draw the
-window, and with a single thread that made about seven gaps in the sound each minute.
+window, and with a single thread that made about seven gaps in the sound each minute. The thread has a higher
+priority on Windows. Without that, a computer that was busy with other work made about 35.
 
 ### Reused from `c64-emulator`
 
@@ -54,10 +55,10 @@ We copy code rather than share a crate, so that neither project can break the ot
 | 2 | PPU registers, VBlank and NMI, backgrounds, scrolling, sprites, OAM DMA, controllers | PPU column of `nestest` matches; `ppu_vbl_nmi`, sprite hit and sprite overflow tests pass | done |
 | 3 | Window, keyboard input, frame pacing, mappers 1, 2, 3 and 7, battery saves | `instr_test-v5` passes; homebrew games for these mappers are playable | done, except that no complete game for mappers 1, 2, 3 and 7 was played yet |
 | 4 | APU: pulse, triangle, noise, DMC, mixer, frame counter and IRQs, sound output | `apu_test`, `blargg_apu` and `cpu_interrupts_v2` pass; pitch is measured from rendered sound; a listening check | done, except the listening check |
-| 5 | Mapper 4 (MMC3) with scanline IRQ, gamepad, save states | `mmc3_test_2` passes for the common chip revision; a restored state continues exactly like the original run | |
+| 5 | Mapper 4 (MMC3) with scanline IRQ, gamepad, save states | `mmc3_test_2` passes for the common chip revision; a restored state continues exactly like the original run | done, except that no real gamepad was tried yet |
 | 6 | Accuracy: DMC DMA conflicts, open bus, OAM corruption, more mappers by demand | AccuracyCoin's pass count rises without regressions | |
 
-Phases 0-4 give playable games with sound. Phase 5 completes the first version. Phase 6 is open-ended.
+Phases 0-5 are the first version. Phase 6 is open-ended.
 
 ## Testing
 
@@ -111,7 +112,8 @@ All 2,560,000 SingleStepTests cases pass, also when RDY holds the CPU at random.
 
 ## Known PPU gaps
 
-Of the 119 programs in `roms.txt`, 118 pass. The other one, `power_up_palette`, expects the random colours that its author's own console had at power-on.
+Of the 125 programs in `roms.txt`, 123 pass. `power_up_palette` expects the random colours that its
+author's own console had at power-on. `6-MMC3_alt` is explained under the mapper gaps.
 
 AccuracyCoin passes 126 of 147. It isn't part of the automatic tests until phase 6. Its
 remaining PPU failures are in the pages for rendering edge cases. Known simplifications:
@@ -136,12 +138,23 @@ AccuracyCoin, run by hand, went from 101 to 126 of 147 with the APU. What it sti
 `dmc_tests` from the same collection isn't used: it only beeps, and it gave the same beep with a DMC that
 was broken on purpose.
 
+## Save states
+
+A state holds the whole machine except the ROM, with a version number, a hash of the ROM and a checksum.
+After a change to any type in it, increase `VERSION` in `state.rs`; a test compares the size to notice this.
+Older states are then refused, not converted. `tests/state.rs` saves at random cycles, loads into a new
+machine and compares both after another 40,000 cycles.
+
 ## Known mapper gaps
 
 - **Bus conflicts** (mappers 2, 3 and 7) are only emulated if an NES 2.0 header asks for them with
   submapper 2. iNES files can't say, and most games work without.
 - **MMC1:** all chips can switch their RAM off, which the first version couldn't. Boards that use CHR bits
   to protect the RAM, or 16 KiB of RAM together with CHR ROM, aren't distinguished.
+- **MMC3:** there are two versions, which differ when the line counter starts from 0. We use the common one,
+  as in Super Mario Bros. 3, unless an NES 2.0 header has submapper 4. So `5-MMC3` passes and `6-MMC3_alt`,
+  which tests the other one, fails; with that submapper in its header it passes too. The rare MMC6 has the
+  same mapper number but different RAM, and isn't supported.
 - **iNES files** don't say how much RAM a cartridge has, so they get 8 KiB. The few games with more need an
   NES 2.0 header.
 

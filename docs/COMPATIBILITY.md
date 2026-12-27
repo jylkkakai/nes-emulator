@@ -16,6 +16,11 @@ the sound yet; it was only measured.
 | Tanespot | 3 (CNROM) | Runs |
 | Quantum Disco Brothers, by wAMMA | 3 (CNROM) | Runs |
 | CMC 80s | 3 (CNROM) | Runs |
+| Blade Buster, by HLC | 4 (MMC3) | Runs; the menu and the first half minute of the game look right |
+| DropOff 7 | 4 (MMC3) | Runs |
+| MMC3 big CHR RAM test | 4 (MMC3) | Runs |
+| High Hopes, by Aspekt | 4 (MMC3) | Stays black: it is made for PAL consoles, which we don't emulate |
+| `rastesam4` | 4 (MMC3) | Shows moving colour bars; we don't know if they look as they should |
 | BxROM/AxROM Function Tester | 7 (AxROM) | All banks and nametables work |
 
-Still missing: a complete game for each of mappers 1, 2, 3 and 7, played for a while.
+Still missing: a complete game for each of mappers 1, 2, 3, 4 and 7, played for a while.

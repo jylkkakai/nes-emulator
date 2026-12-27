@@ -1,12 +1,14 @@
 //! The emulator in a window.
 
 mod audio;
+mod gamepads;
 mod keys;
 mod native;
 mod pacing;
 mod player;
 mod session;
 
+use gamepads::Gamepads;
 use keys::Keys;
 use minifb::{Key, ScaleMode, Window, WindowOptions};
 use native::Native;
@@ -47,6 +49,7 @@ fn show(window: &mut Window, player: &mut Player) -> Result<(), String> {
     let palette = nes_core::video::rgb_palette().map(|[r, g, b]| u32::from_be_bytes([0, r, g, b]));
     let mut native = Native::new(window);
     let mut keys = Keys::default();
+    let mut gamepads = Gamepads::new();
     let mut controls = Controls::default();
     let mut title = String::new();
     let mut picture = Vec::new();
@@ -77,10 +80,20 @@ fn show(window: &mut Window, player: &mut Player) -> Result<(), String> {
         if keys.pressed(Key::F12) {
             player.send(Command::Reset);
         }
+        if alt && keys.pressed(Key::S) {
+            player.send(Command::SaveState);
+        }
+        if alt && keys.pressed(Key::L) {
+            player.send(Command::LoadState);
+        }
         controls.fast ^= alt && keys.pressed(Key::W);
         controls.paused ^= keys.pressed(Key::P);
         controls.muted ^= keys.pressed(Key::F11);
-        controls.buttons = if alt { 0 } else { keys.buttons() };
+        controls.buttons = gamepads.buttons();
+        if !alt {
+            controls.buttons[0] |= keys.buttons();
+        }
+        controls.buttons = controls.buttons.map(keys::without_opposites);
         player.control(controls);
 
         let new_title = title_text(player.status(), controls);
@@ -92,9 +105,9 @@ fn show(window: &mut Window, player: &mut Player) -> Result<(), String> {
     Ok(())
 }
 
-fn title_text((name, error): (String, Option<String>), controls: Controls) -> String {
-    let state = match error {
-        Some(error) => format!(" - {error}"),
+fn title_text((name, message): (String, Option<String>), controls: Controls) -> String {
+    let state = match message {
+        Some(message) => format!(" - {message}"),
         None if controls.paused => " [paused]".into(),
         None if controls.fast => " [full speed]".into(),
         None if controls.muted => " [no sound]".into(),

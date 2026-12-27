@@ -1,13 +1,15 @@
-//! A running game and its save file.
+//! A running game and its files.
 
 use nes_core::machine::Machine;
 use nes_files::SaveFile;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub struct Session {
     pub machine: Machine,
     name: String,
     save: SaveFile,
+    /// Where the state of the whole machine is saved.
+    state: PathBuf,
 }
 
 impl Session {
@@ -20,11 +22,27 @@ impl Session {
             machine: Machine::new(cartridge),
             name: name.to_string_lossy().into_owned(),
             save,
+            state: rom.with_extension("state"),
         })
     }
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    pub fn save_state(&self) -> Result<String, String> {
+        nes_files::save_state(&self.machine, &self.state)
+            .map(|()| "state saved".into())
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn load_state(&mut self) -> Result<String, String> {
+        if !self.state.exists() {
+            return Err("no state saved yet".into());
+        }
+        nes_files::load_state(&mut self.machine, &self.state)
+            .map(|()| "state loaded".into())
+            .map_err(|e| e.to_string())
     }
 
     /// Writes the battery RAM to its file, if the game has changed it.

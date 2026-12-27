@@ -33,20 +33,24 @@ impl Keys {
         self.down.contains(&key) && !self.before.contains(&key)
     }
 
-    /// The controller's buttons. A real one can't press opposite directions together, and some
-    /// games go wrong if that happens, so then neither counts.
+    /// The controller's buttons.
     pub fn buttons(&self) -> u8 {
-        let mut buttons = BUTTONS
+        BUTTONS
             .iter()
             .filter(|(key, _)| self.down.contains(key))
-            .fold(0, |bits, (_, button)| bits | button);
-        for opposite in [button::LEFT | button::RIGHT, button::UP | button::DOWN] {
-            if buttons & opposite == opposite {
-                buttons &= !opposite;
-            }
-        }
-        buttons
+            .fold(0, |bits, (_, button)| bits | button)
     }
+}
+
+/// A real controller can't press opposite directions together, and some games go wrong if that
+/// happens, so then neither counts.
+pub fn without_opposites(mut buttons: u8) -> u8 {
+    for opposite in [button::LEFT | button::RIGHT, button::UP | button::DOWN] {
+        if buttons & opposite == opposite {
+            buttons &= !opposite;
+        }
+    }
+    buttons
 }
 
 #[cfg(test)]
@@ -69,8 +73,9 @@ mod tests {
     fn opposite_directions_cancel() {
         let mut keys = Keys::default();
         keys.update(vec![Key::Left, Key::X, Key::Up]);
-        assert_eq!(keys.buttons(), button::LEFT | button::A | button::UP);
+        let buttons = button::LEFT | button::A | button::UP;
+        assert_eq!(without_opposites(keys.buttons()), buttons);
         keys.update(vec![Key::Left, Key::Right, Key::X]);
-        assert_eq!(keys.buttons(), button::A);
+        assert_eq!(without_opposites(keys.buttons()), button::A);
     }
 }

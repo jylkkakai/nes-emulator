@@ -66,6 +66,8 @@ fn mappers() {
             "M1_P512K_CR8K_S32K",
             "M2_P128K_CR8K_V",
             "M3_P32K_C32K_H",
+            "M4_P128K_CR32K",
+            "M4_P256K_C256K",
             "M7_P128K_CR8K",
         ] {
             scope.spawn(move || {
