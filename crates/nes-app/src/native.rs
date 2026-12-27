@@ -1,8 +1,8 @@
-//! Window features that minifb doesn't have: fullscreen, dropping files and the Alt key on
-//! Windows. The first two are only for Windows so far, and do nothing elsewhere.
+//! Features of Windows that no library gives us: fullscreen, dropping files, the Alt key and
+//! thread priority. Except for the Alt key, they do nothing on other systems so far.
 
 #[cfg(windows)]
-pub use windows::Native;
+pub use windows::{Native, hurry};
 
 #[cfg(windows)]
 mod windows {
@@ -15,7 +15,9 @@ mod windows {
     use std::ptr::null_mut;
     use winapi::shared::minwindef::{LPARAM, LRESULT, UINT, WPARAM};
     use winapi::shared::windef::HWND;
+    use winapi::um::processthreadsapi::{GetCurrentThread, SetThreadPriority};
     use winapi::um::shellapi::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
+    use winapi::um::winbase::THREAD_PRIORITY_HIGHEST;
     use winapi::um::winuser::*;
 
     const ALT_SCAN_CODE: isize = 0x38;
@@ -26,6 +28,15 @@ mod windows {
         static ORIGINAL: Cell<isize> = const { Cell::new(0) };
         static ALT: Cell<bool> = const { Cell::new(false) };
         static DROPPED: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// Lets this thread run before those of programs that keep the computer busy.
+    pub fn hurry() {
+        // SAFETY: the handle of the current thread is always valid. If this fails, the thread
+        // keeps its normal priority.
+        unsafe {
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST as i32);
+        }
     }
 
     pub struct Native {
@@ -154,6 +165,9 @@ mod windows {
         }
     }
 }
+
+#[cfg(not(windows))]
+pub fn hurry() {}
 
 #[cfg(not(windows))]
 pub struct Native;

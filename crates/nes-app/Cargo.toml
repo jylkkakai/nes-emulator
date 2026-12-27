@@ -15,4 +15,4 @@ cpal = "0.16"
 minifb = { version = "0.29", default-features = false, features = ["x11"] }
 
 [target.'cfg(windows)'.dependencies]
-winapi = { version = "0.3", features = ["shellapi", "winuser"] }
+winapi = { version = "0.3", features = ["processthreadsapi", "shellapi", "winbase", "winuser"] }

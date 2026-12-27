@@ -3,6 +3,7 @@
 //! interrupt the sound.
 
 use crate::audio::Audio;
+use crate::native;
 use crate::pacing::Pacing;
 use crate::session::Session;
 use nes_core::ppu::{HEIGHT, WIDTH};
@@ -123,6 +124,7 @@ fn run(
     shared: &(Mutex<Shared>, Condvar),
     commands: &Receiver<Command>,
 ) -> Result<(), String> {
+    native::hurry();
     let mut audio = None;
     if with_sound {
         match Audio::new() {
