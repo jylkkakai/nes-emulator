@@ -1,6 +1,7 @@
 //! Loading and saving files, for everything that isn't the emulated machine itself.
 
 use nes_core::cartridge::Cartridge;
+use nes_core::machine::Machine;
 use nes_core::ppu::{HEIGHT, Ppu, WIDTH};
 use nes_core::video::rgb_palette;
 use std::error::Error;
@@ -64,13 +65,30 @@ impl SaveFile {
         let Some(save) = cartridge.take_save() else {
             return Ok(());
         };
-        let new = self.0.with_extension("sav.new");
-        let result = std::fs::write(&new, save).and_then(|()| std::fs::rename(&new, &self.0));
+        let result = replace(&self.0, save);
         if result.is_err() {
             cartridge.save_failed();
         }
         result.map_err(|e| format!("{}: {e}", self.0.display()).into())
     }
+}
+
+/// Writes a file. If that fails, an older one stays as it was.
+fn replace(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut new = path.as_os_str().to_owned();
+    new.push(".new");
+    std::fs::write(&new, data)?;
+    std::fs::rename(&new, path)
+}
+
+pub fn save_state(machine: &Machine, path: &Path) -> Result<(), Box<dyn Error>> {
+    replace(path, &machine.save_state()).map_err(|e| format!("{}: {e}", path.display()).into())
+}
+
+pub fn load_state(machine: &mut Machine, path: &Path) -> Result<(), Box<dyn Error>> {
+    let describe = |e: &dyn Error| format!("{}: {e}", path.display());
+    let data = std::fs::read(path).map_err(|e| describe(&e))?;
+    Ok(machine.load_state(&data).map_err(|e| describe(&e))?)
 }
 
 /// Saves sound (one channel, values from -1 to 1) as a 16-bit WAV file.

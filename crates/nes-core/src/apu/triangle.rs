@@ -1,8 +1,9 @@
 //! The triangle wave channel.
 
 use super::envelope::LengthCounter;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct Triangle {
     step: u8,
     period: u16,

@@ -6,11 +6,13 @@ use crate::cartridge::Cartridge;
 use crate::controller::Controller;
 use crate::cpu::Cpu;
 use crate::ppu::Ppu;
+use serde::{Deserialize, Serialize};
 
 /// PPU dots in a CPU cycle, before and after the CPU's bus access.
 const DOTS_BEFORE_ACCESS: u32 = 2;
 const DOTS_AFTER_ACCESS: u32 = 1;
 
+#[derive(Serialize, Deserialize)]
 pub struct Machine {
     pub cpu: Cpu,
     memory: Memory,
@@ -43,6 +45,13 @@ impl Machine {
         self.memory.apu.reset(self.memory.is_read_cycle());
         self.memory.sprite_dma = None;
         self.memory.sample_dma = None;
+    }
+
+    /// Takes over a loaded state, and keeps what isn't part of it.
+    pub(crate) fn replace_state(&mut self, mut new: Machine) {
+        new.memory.cartridge.take_rom(&mut self.memory.cartridge);
+        new.memory.apu.take_output(&mut self.memory.apu);
+        *self = new;
     }
 
     /// Runs one CPU cycle.
@@ -202,6 +211,7 @@ impl Machine {
 }
 
 /// A copy of a page of memory to the PPU's sprite memory, started by writing to $4014.
+#[derive(Serialize, Deserialize)]
 struct SpriteDma {
     page: u8,
     index: u8,
@@ -212,7 +222,7 @@ struct SpriteDma {
 }
 
 /// Reading a byte for the APU's sample channel.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 enum SampleDma {
     /// Has to stop the CPU, unless sprite DMA has already done so.
     Waiting,
@@ -230,7 +240,9 @@ impl SampleDma {
     }
 }
 
+#[derive(Serialize, Deserialize)]
 struct Memory {
+    #[serde(with = "crate::state::bytes")]
     ram: [u8; 0x800],
     cartridge: Cartridge,
     ppu: Ppu,

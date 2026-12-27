@@ -1,6 +1,6 @@
 //! Opcode table for the NMOS 6502 family, including the undocumented opcodes.
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub(super) enum Mode {
     /// No operand, or the accumulator.
     Imp,
@@ -35,7 +35,7 @@ pub(super) enum Access {
 }
 
 #[rustfmt::skip]
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub(super) enum Op {
     Adc, And, Asl, Bcc, Bcs, Beq, Bit, Bmi, Bne, Bpl, Brk, Bvc, Bvs, Clc, Cld, Cli, Clv, Cmp,
     Cpx, Cpy, Dec, Dex, Dey, Eor, Inc, Inx, Iny, Jmp, Jsr, Lda, Ldx, Ldy, Lsr, Nop, Ora, Pha,
@@ -59,6 +59,7 @@ impl Op {
 
 use Mode::*;
 use Op::*;
+use serde::{Deserialize, Serialize};
 
 #[rustfmt::skip]
 pub(super) const OPCODES: [(Op, Mode); 256] = [

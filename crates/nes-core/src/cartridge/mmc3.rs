@@ -2,12 +2,13 @@
 
 use super::mapper::Layout;
 use super::{Header, Mirroring};
+use serde::{Deserialize, Serialize};
 
 /// The count only goes on if the PPU's address line A12 was low for this many CPU cycles before.
 /// So the short pauses between the tiles of a line don't count.
 const FILTER: u8 = 3;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Mmc3 {
     /// Which of `banks` the next write sets, and two bits that swap parts of the layout.
     select: u8,

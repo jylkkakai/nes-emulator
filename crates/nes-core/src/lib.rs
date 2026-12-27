@@ -7,4 +7,5 @@ pub mod controller;
 pub mod cpu;
 pub mod machine;
 pub mod ppu;
+pub mod state;
 pub mod video;

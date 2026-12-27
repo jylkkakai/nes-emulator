@@ -8,6 +8,7 @@ mod tests;
 
 pub use header::{Header, Mirroring};
 use mapper::{CHR_BANK, Layout, Mapper, PRG_BANK};
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 const TRAINER_SIZE: usize = 512;
@@ -42,17 +43,23 @@ impl fmt::Display for LoadError {
 
 impl std::error::Error for LoadError {}
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Cartridge {
+    #[serde(skip)]
     header: Header,
+    #[serde(skip)]
     prg_rom: Vec<u8>,
     prg_ram: Vec<u8>,
-    /// CHR ROM, or RAM if the header has no ROM.
-    chr: Vec<u8>,
+    #[serde(skip)]
+    chr_rom: Vec<u8>,
+    /// Empty if there is CHR ROM.
+    chr_ram: Vec<u8>,
     mapper: Mapper,
     /// What `mapper` shows at the moment.
+    #[serde(skip)]
     layout: Layout,
     /// PRG RAM was written since [`Cartridge::take_save`].
+    #[serde(skip)]
     ram_changed: bool,
 }
 
@@ -78,13 +85,14 @@ impl Cartridge {
             // A trainer is a patch that appears at 0x7000.
             prg_ram[0x1000..0x1000 + TRAINER_SIZE].copy_from_slice(&file[header::SIZE..prg_start]);
         }
-        let chr = if header.chr_rom_size > 0 {
-            file[prg_end..expected].to_vec()
+        let chr_ram_size = if header.chr_rom_size > 0 {
+            0
         } else {
-            vec![0; header.chr_ram_size]
+            header.chr_ram_size
         };
         Ok(Cartridge {
-            chr,
+            chr_rom: file[prg_end..expected].to_vec(),
+            chr_ram: vec![0; chr_ram_size],
             prg_rom: file[prg_start..prg_end].to_vec(),
             prg_ram,
             layout: mapper.layout(&header),
@@ -96,6 +104,28 @@ impl Cartridge {
 
     pub fn header(&self) -> &Header {
         &self.header
+    }
+
+    /// Tells games apart.
+    pub(crate) fn identity(&self) -> [u8; 8] {
+        let mapper = [self.header.mapper as u8, self.header.submapper];
+        let ram_sizes =
+            [self.prg_ram.len() as u32, self.chr_ram.len() as u32].map(u32::to_le_bytes);
+        crate::state::hash(&[
+            &mapper,
+            ram_sizes.as_flattened(),
+            &self.prg_rom,
+            &self.chr_rom,
+        ])
+    }
+
+    /// Completes a loaded cartridge with what isn't part of the state, from the same cartridge.
+    pub(crate) fn take_rom(&mut self, old: &mut Cartridge) {
+        self.ram_changed = old.ram_changed || self.prg_ram != old.prg_ram;
+        self.header = std::mem::take(&mut old.header);
+        self.prg_rom = std::mem::take(&mut old.prg_rom);
+        self.chr_rom = std::mem::take(&mut old.chr_rom);
+        self.layout = self.mapper.layout(&self.header);
     }
 
     /// What a battery keeps when the console is off, or `None` for cartridges without one.
@@ -171,16 +201,21 @@ impl Cartridge {
 
     /// Pattern data, at 0 to 0x1FFF.
     pub fn ppu_read(&self, addr: u16) -> u8 {
-        if self.chr.is_empty() {
+        let chr = if self.chr_rom.is_empty() {
+            &self.chr_ram
+        } else {
+            &self.chr_rom
+        };
+        if chr.is_empty() {
             return 0;
         }
-        self.chr[self.chr_offset(addr)]
+        chr[self.chr_offset(addr, chr.len())]
     }
 
     pub fn ppu_write(&mut self, addr: u16, value: u8) {
-        if self.header.chr_rom_size == 0 && !self.chr.is_empty() {
-            let offset = self.chr_offset(addr);
-            self.chr[offset] = value;
+        if !self.chr_ram.is_empty() {
+            let offset = self.chr_offset(addr, self.chr_ram.len());
+            self.chr_ram[offset] = value;
         }
     }
 
@@ -198,9 +233,9 @@ impl Cartridge {
         self.mapper.irq()
     }
 
-    fn chr_offset(&self, addr: u16) -> usize {
+    fn chr_offset(&self, addr: u16, size: usize) -> usize {
         let bank = self.layout.chr[addr as usize / CHR_BANK % 8];
-        (bank * CHR_BANK + addr as usize % CHR_BANK) % self.chr.len()
+        (bank * CHR_BANK + addr as usize % CHR_BANK) % size
     }
 
     /// Where in video RAM a nametable address (0x2000 to 0x3FFF) is.

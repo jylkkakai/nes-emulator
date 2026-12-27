@@ -1,12 +1,14 @@
 //! Parts that several channels share.
 
+use serde::{Deserialize, Serialize};
+
 const LENGTHS: [u8; 32] = [
     10, 254, 20, 2, 40, 4, 80, 6, 160, 8, 60, 10, 14, 12, 26, 14, 12, 16, 24, 18, 48, 20, 96, 22,
     192, 24, 72, 26, 16, 28, 32, 30,
 ];
 
 /// Silences a channel after a while.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct LengthCounter {
     enabled: bool,
     value: u8,
@@ -58,7 +60,7 @@ impl LengthCounter {
 }
 
 /// A volume that is constant or falls from 15 to 0.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct Envelope {
     restart: bool,
     repeat: bool,

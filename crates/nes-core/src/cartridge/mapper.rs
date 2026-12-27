@@ -3,13 +3,14 @@
 
 use super::mmc3::Mmc3;
 use super::{Header, LoadError, Mirroring};
+use serde::{Deserialize, Serialize};
 
 /// Units of the banks in [`Layout`].
 pub(super) const PRG_BANK: usize = 0x2000;
 pub(super) const CHR_BANK: usize = 0x0400;
 
 /// What the console sees of the cartridge. Bank numbers beyond the end of the memory wrap around.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Layout {
     /// The 8 KiB banks at 0x8000, 0xA000, 0xC000 and 0xE000.
     pub prg: [usize; 4],
@@ -22,7 +23,7 @@ pub(super) struct Layout {
     pub mirroring: Mirroring,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) enum Mapper {
     /// Mapper 0: no bank switching.
     Nrom,
@@ -139,7 +140,7 @@ fn prg_32k(bank: usize) -> [usize; 4] {
 }
 
 /// Nintendo's MMC1, whose four registers of 5 bits are written one bit at a time.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Mmc1 {
     /// The bits written so far, below a 1 that marks how many are missing.
     shifter: u8,

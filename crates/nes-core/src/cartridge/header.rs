@@ -5,9 +5,10 @@ use super::LoadError;
 pub(super) const SIZE: usize = 16;
 
 /// How the console's 2 KiB of video RAM appears as four nametables.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum Mirroring {
     /// The left and right nametables are the same, for vertical scrolling.
+    #[default]
     Horizontal,
     /// The top and bottom nametables are the same, for horizontal scrolling.
     Vertical,
@@ -18,7 +19,7 @@ pub enum Mirroring {
     SingleHigh,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct Header {
     pub nes2: bool,
     pub mapper: u16,

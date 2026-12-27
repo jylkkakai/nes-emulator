@@ -1,5 +1,7 @@
 //! The standard controllers, read one button at a time.
 
+use serde::{Deserialize, Serialize};
+
 /// Button bits, in the order in which programs read them.
 pub mod button {
     pub const A: u8 = 0x01;
@@ -12,7 +14,7 @@ pub mod button {
     pub const RIGHT: u8 = 0x80;
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Controller {
     pub(crate) buttons: u8,
     shifter: u8,

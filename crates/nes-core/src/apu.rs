@@ -15,11 +15,13 @@ pub(crate) use dmc::Fetch;
 use mixer::Mixer;
 use noise::Noise;
 use pulse::Pulse;
+use serde::{Deserialize, Serialize};
 use triangle::Triangle;
 
 /// CPU cycles per second on an NTSC console.
 pub const CLOCK_HZ: f64 = 236_250_000.0 / 11.0 / 12.0;
 
+#[derive(Serialize, Deserialize)]
 pub(crate) struct Apu {
     pulses: [Pulse; 2],
     triangle: Triangle,
@@ -27,6 +29,7 @@ pub(crate) struct Apu {
     dmc: Dmc,
     frame: FrameCounter,
     /// `None` while nobody listens.
+    #[serde(skip)]
     mixer: Option<Mixer>,
 }
 
@@ -56,6 +59,11 @@ impl Apu {
             Some(mixer) => mixer.set_rate(rate, CLOCK_HZ),
             None => self.mixer = Some(Mixer::new(rate, CLOCK_HZ, self.outputs())),
         }
+    }
+
+    /// Goes on making sound where `old` stops.
+    pub(crate) fn take_output(&mut self, old: &mut Apu) {
+        self.mixer = old.mixer.take();
     }
 
     fn outputs(&self) -> [u8; 5] {
@@ -162,7 +170,7 @@ impl Apu {
 }
 
 /// Clocks the envelopes four times per frame and the length counters twice.
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 struct FrameCounter {
     register: u8,
     cycle: u16,

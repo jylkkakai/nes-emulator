@@ -8,6 +8,7 @@ mod tests;
 
 use crate::cartridge::Cartridge;
 use background::Background;
+use serde::{Deserialize, Serialize};
 use sprites::Sprites;
 
 pub const WIDTH: usize = 256;
@@ -37,6 +38,7 @@ const STATUS_VBLANK: u8 = 0x80;
 /// Frames until an undriven bit of the data bus has faded to 0, about 0.6 seconds.
 const DECAY_FRAMES: u64 = 36;
 
+#[derive(Serialize, Deserialize)]
 pub struct Ppu {
     line: u16,
     /// The dot that the next [`Ppu::tick`] runs.
@@ -66,6 +68,7 @@ pub struct Ppu {
     bus: u8,
     bus_driven: [u64; 8],
 
+    #[serde(with = "crate::state::bytes")]
     vram: [u8; 0x1000],
     palette: [u8; 32],
     background: Background,

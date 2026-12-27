@@ -23,6 +23,8 @@ Actions, done in the given order:
   --reset             press the reset button
   --text              print the screen, if its tile numbers are ASCII codes
   --screenshot FILE   save the picture as a PNG file
+  --save-state FILE   save the state of the whole machine
+  --load-state FILE   continue from a saved state
   --dump ADDR LEN     print memory
 
 ADDR and LEN are hexadecimal.";
@@ -36,6 +38,8 @@ enum Action {
     Reset,
     Text,
     Screenshot(PathBuf),
+    SaveState(PathBuf),
+    LoadState(PathBuf),
     Dump(u16, u16),
 }
 
@@ -62,6 +66,8 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Options, String>
             "--reset" => actions.push(Action::Reset),
             "--text" => actions.push(Action::Text),
             "--screenshot" => actions.push(Action::Screenshot(value()?.into())),
+            "--save-state" => actions.push(Action::SaveState(value()?.into())),
+            "--load-state" => actions.push(Action::LoadState(value()?.into())),
             "--dump" => actions.push(Action::Dump(hex(&value()?)?, hex(&value()?)?)),
             _ if arg.starts_with('-') => return Err(format!("unknown option {arg}")),
             _ if rom.is_some() => return Err("give only one ROM".into()),
@@ -123,6 +129,8 @@ fn run(options: &Options, out: &mut impl Write) -> Result<(), Box<dyn Error>> {
             Action::Reset => machine.reset(),
             Action::Text => out.write_all(machine.screen_text().as_bytes())?,
             Action::Screenshot(path) => save_picture(&machine, path)?,
+            Action::SaveState(path) => nes_files::save_state(&machine, path)?,
+            Action::LoadState(path) => nes_files::load_state(&mut machine, path)?,
             Action::Dump(start, length) => dump(&machine, *start, *length, out)?,
         }
     }

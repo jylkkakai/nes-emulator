@@ -1,6 +1,7 @@
 //! The two pulse wave channels.
 
 use super::envelope::{Envelope, LengthCounter};
+use serde::{Deserialize, Serialize};
 
 /// Whether the wave is high in each of its eight steps, for the four settings.
 const DUTY: [[bool; 8]; 4] = {
@@ -14,7 +15,7 @@ const DUTY: [[bool; 8]; 4] = {
     ]
 };
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct Pulse {
     /// The first channel's sweep subtracts one more than the second's.
     first: bool,
@@ -27,7 +28,7 @@ pub(super) struct Pulse {
     sweep: Sweep,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Sweep {
     enabled: bool,
     period: u8,

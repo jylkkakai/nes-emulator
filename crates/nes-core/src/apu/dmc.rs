@@ -1,12 +1,14 @@
 //! The delta modulation channel, which plays samples from memory.
 
+use serde::{Deserialize, Serialize};
+
 /// CPU cycles for each bit.
 const PERIODS: [u16; 16] = [
     428, 380, 340, 320, 286, 254, 226, 214, 190, 160, 142, 128, 106, 84, 72, 54,
 ];
 
 /// Why the channel wants a byte. This decides in which kind of cycle the CPU is stopped.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub(crate) enum Fetch {
     /// A program has started a sample.
     Start,
@@ -14,7 +16,7 @@ pub(crate) enum Fetch {
     Next,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Dmc {
     irq_enabled: bool,
     pub(super) irq: bool,

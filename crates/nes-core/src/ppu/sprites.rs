@@ -2,11 +2,12 @@
 
 use super::{CTRL_SPRITE_TABLE, CTRL_TALL_SPRITES, PRE_RENDER_LINE, Ppu, STATUS_OVERFLOW};
 use crate::cartridge::Cartridge;
+use serde::{Deserialize, Serialize};
 
 const PER_LINE: usize = 8;
 
 /// A sprite's pixels on the current line.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
 struct Unit {
     x: u8,
     attributes: u8,
@@ -23,7 +24,7 @@ pub(super) struct Pixel {
 }
 
 /// What the search through sprite memory for the next line is doing.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 enum Search {
     Looking,
     /// Copying the rest of a sprite, with this many bytes to go.
@@ -35,7 +36,9 @@ enum Search {
     Done,
 }
 
+#[derive(Serialize, Deserialize)]
 pub(super) struct Sprites {
+    #[serde(with = "crate::state::bytes")]
     memory: [u8; 256],
     address: u8,
     /// What the chip has just read, which the CPU sees at $2004 during the picture.

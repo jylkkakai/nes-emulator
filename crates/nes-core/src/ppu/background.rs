@@ -2,8 +2,9 @@
 
 use super::{CTRL_BACKGROUND_TABLE, PRE_RENDER_LINE, Ppu};
 use crate::cartridge::Cartridge;
+use serde::{Deserialize, Serialize};
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 pub(super) struct Background {
     /// The tile being fetched.
     tile: u8,
