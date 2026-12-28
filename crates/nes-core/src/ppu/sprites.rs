@@ -292,7 +292,7 @@ impl Ppu {
                     sprites.corrupt_row();
                 }
                 sprites.bus = 0xFF;
-                if search && dot % 2 == 0 {
+                if search && dot.is_multiple_of(2) {
                     sprites.found.write(0xFF);
                     sprites.found.step();
                 }
