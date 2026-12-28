@@ -56,7 +56,7 @@ We copy code rather than share a crate, so that neither project can break the ot
 | 3 | Window, keyboard input, frame pacing, mappers 1, 2, 3 and 7, battery saves | `instr_test-v5` passes; homebrew games for these mappers are playable | done, except that no complete game for mappers 1, 2, 3 and 7 was played yet |
 | 4 | APU: pulse, triangle, noise, DMC, mixer, frame counter and IRQs, sound output | `apu_test`, `blargg_apu` and `cpu_interrupts_v2` pass; pitch is measured from rendered sound; a listening check | done, except the listening check |
 | 5 | Mapper 4 (MMC3) with scanline IRQ, gamepad, save states | `mmc3_test_2` passes for the common chip revision; a restored state continues exactly like the original run | done, except that no real gamepad was tried yet |
-| 6 | Accuracy: DMC DMA conflicts, open bus, OAM corruption, more mappers by demand | AccuracyCoin's pass count rises without regressions | |
+| 6 | Accuracy: DMC DMA conflicts, open bus, OAM corruption, more mappers by demand | AccuracyCoin's pass count rises without regressions | AccuracyCoin: done, 147 of 147. More mappers: when a game needs one |
 
 Phases 0-5 are the first version. Phase 6 is open-ended.
 
@@ -105,7 +105,8 @@ line that differs. Mesen is needed only for this.
 
 All 2,560,000 SingleStepTests cases pass, also when RDY holds the CPU at random. Not covered by them:
 
-- SHA, SHX, SHY and TAS while RDY holds the CPU: carried over from the C64, not checked for the NES.
+- SHA and TAS while RDY holds the CPU: carried over from the C64, not checked for the NES. AccuracyCoin
+  does check SHX and SHY.
 - ANE and LXA depend on a constant that varies between chips. For ANE we use 0xEE, as SingleStepTests
   does. For LXA we use 0xFF, which `instr_test-v5` expects from a real NES, so our SingleStepTests check
   has an exception for it.
@@ -115,25 +116,26 @@ All 2,560,000 SingleStepTests cases pass, also when RDY holds the CPU at random.
 Of the 125 programs in `roms.txt`, 123 pass. `power_up_palette` expects the random colours that its
 author's own console had at power-on. `6-MMC3_alt` is explained under the mapper gaps.
 
-AccuracyCoin passes 126 of 147. It isn't part of the automatic tests until phase 6. Its
-remaining PPU failures are in the pages for rendering edge cases. Known simplifications:
+All 147 tests in AccuracyCoin pass. Known simplifications:
 
-- Writes to $2006 change the address at once, and turning the picture on or off takes one dot. Both take
-  a few dots on the real chip.
-- Turning the picture off in the middle of a line doesn't corrupt sprite memory.
-- Sprites left over from the line before the picture never show up on line 0.
+- Switching the picture on in the middle of the screen can corrupt sprite memory on a real console,
+  depending on how its clocks happen to line up. We only do this at the end of VBlank, where the timing is
+  fixed. `sprite_overflow_tests/5.Emulator` relies on it not happening elsewhere. Writes to $2003 can do the
+  same, and are left out too.
+- When the CPU reads $2007 while the PPU fetches the picture, half of the results are unpredictable on the
+  real chip. We always give the same ones.
+- Sprite memory doesn't fade while the picture is off for long.
 - After power-on, the PPU accepts writes at once. The real one ignores some of them for the first frame.
 - The CPU and PPU clocks always start in the same position to each other. On a real console it varies.
 
 ## Known APU gaps
 
 The sound tests in `roms.txt` all pass, and in `apu_mixer` opposite sounds cancel out as they should.
-AccuracyCoin, run by hand, went from 101 to 126 of 147 with the APU. What it still finds here:
 
-- When DMA reads a sample while the CPU is stopped at an APU register or controller, both should answer on
-  the bus. We give only the sample.
-- A sample that is stopped just as its DMA begins should still take some cycles.
-- A sample that is started just before the channel's timer runs out gets its first byte a little wrong.
+- A one-byte sample can end just as the channel wants its next byte. CPUs from about 1990 on then read a
+  byte once more, and so do we, but the real one also plays it twice.
+- When DMA reads a sample while the CPU is stopped at $4015, we play the register's value. What the real
+  channel gets can't be measured on an unmodified console.
 
 `dmc_tests` from the same collection isn't used: it only beeps, and it gave the same beep with a DMC that
 was broken on purpose.
@@ -166,7 +168,7 @@ machine and compares both after another 40,000 cycles.
 |---|---|---|
 | [SingleStepTests/65x02](https://github.com/SingleStepTests/65x02), folder `nes6502/v1` | `2f6980a2` | CPU |
 | [christopherpow/nes-test-roms](https://github.com/christopherpow/nes-test-roms) | `95d8f621` | `nestest`, CPU, PPU, APU, MMC3 |
-| [100thCoin/AccuracyCoin](https://github.com/100thCoin/AccuracyCoin) | `725a87f0` | 147 further accuracy tests in one ROM (from phase 6) |
+| [100thCoin/AccuracyCoin](https://github.com/100thCoin/AccuracyCoin) | `725a87f0` | 147 further accuracy tests in one ROM |
 | [pinobatch/holy-mapperel](https://github.com/pinobatch/holy-mapperel) | release `v0.02` | Bank switching, mirroring and cartridge RAM |
 
 We don't commit them, because the licences of many of the individual ROMs are unclear. Commercial games are

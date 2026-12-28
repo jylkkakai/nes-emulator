@@ -24,10 +24,14 @@ impl Bench {
 
     fn write(&mut self, register: u16, value: u8) {
         self.ppu.write(register, value, &mut self.cartridge);
+        // The time until the CPU could write again.
+        for _ in 0..12 {
+            self.ppu.tick(&mut self.cartridge);
+        }
     }
 
     fn read(&mut self, register: u16) -> u8 {
-        self.ppu.read(register, &mut self.cartridge)
+        self.ppu.read(register)
     }
 
     fn point_at(&mut self, addr: u16) {
@@ -171,9 +175,9 @@ fn grey_and_emphasis_bits() {
 #[test]
 fn every_second_frame_is_a_dot_shorter() {
     let mut b = Bench::new();
+    b.run_to(241, 0);
     let mut frame = |mask| {
-        b.write(1, mask);
-        b.run_to(241, 0);
+        b.ppu.write(1, mask, &mut b.cartridge);
         b.ppu.tick(&mut b.cartridge);
         let mut dots = 1;
         while b.ppu.position() != (241, 0) {

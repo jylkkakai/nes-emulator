@@ -152,7 +152,7 @@ fn the_layout_has_not_changed() {
         .save_state()
         .len();
     assert_eq!(
-        size, 76_360,
+        size, 76_378,
         "If the state of the machine changed, increase VERSION in state.rs, then update this size."
     );
 }

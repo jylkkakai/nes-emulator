@@ -11,34 +11,45 @@ pub(super) struct Background {
     palette: u8,
     low: u8,
     high: u8,
-    /// Two tiles on their way to the screen: both bits of the pixels, then of their palettes.
-    /// Bit 15 comes first.
-    shifters: [u16; 4],
+    /// Two tiles on their way to the screen: both bits of the pixels. Bit 15 comes first.
+    pixels: [u16; 2],
+    /// The palette bits that go with them.
+    palettes: [u8; 2],
+    /// Palette of the second tile.
+    next_palette: u8,
 }
 
 impl Background {
+    /// Moves on by a pixel. If a program stops the chip from loading the next tile, these bits
+    /// show up instead.
     fn shift(&mut self) {
-        for shifter in &mut self.shifters {
-            *shifter <<= 1;
+        self.pixels[0] <<= 1;
+        self.pixels[1] = self.pixels[1] << 1 | 1;
+        for (bit, shifter) in self.palettes.iter_mut().enumerate() {
+            *shifter = *shifter << 1 | (self.next_palette >> bit & 1);
         }
     }
 
     /// Puts the fetched tile behind the one that is being drawn.
     fn load(&mut self) {
-        let palette = |bit| if self.palette & bit != 0 { 0xFF } else { 0 };
-        let tile = [self.low, self.high, palette(1), palette(2)];
-        for (shifter, byte) in self.shifters.iter_mut().zip(tile) {
+        for (shifter, byte) in self.pixels.iter_mut().zip([self.low, self.high]) {
             *shifter = (*shifter & 0xFF00) | byte as u16;
         }
+        self.next_palette = self.palette;
     }
 }
 
 impl Ppu {
     /// Palette index of the background's pixel, 0 if transparent.
     pub(super) fn background_pixel(&self) -> u8 {
-        let bit = 15 - self.fine_x;
-        let [low, high, palette_low, palette_high] =
-            self.background.shifters.map(|s| (s >> bit) as u8 & 1);
+        let [low, high] = self
+            .background
+            .pixels
+            .map(|shifter| (shifter >> (15 - self.fine_x)) as u8 & 1);
+        let [palette_low, palette_high] = self
+            .background
+            .palettes
+            .map(|shifter| shifter >> (7 - self.fine_x) & 1);
         match high << 1 | low {
             0 => 0,
             pixel => palette_high << 3 | palette_low << 2 | pixel,
@@ -56,39 +67,52 @@ impl Ppu {
         // Each access takes two dots: the address goes out in the first one, and the data arrives
         // in the second one.
         match dot {
-            1..=256 | 321..=336 => match dot % 8 {
-                1 => cartridge.ppu_address(self.tile_address()),
-                5 => cartridge.ppu_address(self.pattern_address()),
-                2 => self.background.tile = self.fetch(self.tile_address(), cartridge),
-                4 => {
-                    let v = self.v;
-                    let addr = 0x23C0 | (v & 0x0C00) | (v >> 4 & 0x38) | (v >> 2 & 0x07);
-                    let quarter = (v >> 4 & 0x04) | (v & 0x02);
-                    self.background.palette = self.fetch(addr, cartridge) >> quarter & 0x03;
+            // Visible lines start with a pause, but the address is already that of a pattern.
+            0 if self.line != PRE_RENDER_LINE => {
+                self.put_address(self.pattern_address(), cartridge);
+            }
+            1..=256 | 321..=336 => {
+                let addr = match dot % 8 {
+                    1 | 2 => self.tile_address(),
+                    3 | 4 => self.palette_address(),
+                    5 | 6 => self.pattern_address(),
+                    _ => self.pattern_address() | 8,
+                };
+                if dot % 2 == 1 {
+                    return self.put_address(addr, cartridge);
                 }
-                6 => self.background.low = self.fetch(self.pattern_address(), cartridge),
-                0 => {
-                    self.background.high = self.fetch(self.pattern_address() | 8, cartridge);
-                    self.next_column();
-                    if dot == 256 {
-                        self.next_row();
+                let value = self.fetch(addr, cartridge);
+                match dot % 8 {
+                    2 => self.background.tile = value,
+                    4 => {
+                        let quarter = (self.v >> 4 & 0x04) | (self.v & 0x02);
+                        self.background.palette = value >> quarter & 0x03;
+                    }
+                    6 => self.background.low = value,
+                    _ => {
+                        self.background.high = value;
+                        self.next_column();
                     }
                 }
-                _ => {}
-            },
-            337 => cartridge.ppu_address(self.tile_address()),
-            // Visible lines start with a pause, but the address is already that of a pattern.
-            0 if self.line != PRE_RENDER_LINE => cartridge.ppu_address(self.pattern_address()),
-            // Two fetches that nothing uses.
-            338 | 340 => {
-                self.fetch(self.tile_address(), cartridge);
+                if dot == 256 {
+                    self.next_row();
+                }
             }
             257 => self.v = (self.v & !0x041F) | (self.t & 0x041F),
             280..=304 if self.line == PRE_RENDER_LINE => {
                 self.v = (self.v & !0x7BE0) | (self.t & 0x7BE0);
             }
+            // Two fetches that nothing uses.
+            337 | 339 => self.put_address(self.tile_address(), cartridge),
+            338 | 340 => {
+                self.fetch(self.tile_address(), cartridge);
+            }
             _ => {}
         }
+    }
+
+    fn palette_address(&self) -> u16 {
+        0x23C0 | (self.v & 0x0C00) | (self.v >> 4 & 0x38) | (self.v >> 2 & 0x07)
     }
 
     pub(super) fn tile_address(&self) -> u16 {

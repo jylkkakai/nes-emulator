@@ -6,14 +6,17 @@ use serde::{Deserialize, Serialize};
 
 const PER_LINE: usize = 8;
 
-/// A sprite's pixels on the current line.
-#[derive(Clone, Copy, Default, Serialize, Deserialize)]
-struct Unit {
-    x: u8,
-    attributes: u8,
-    /// Pattern bits, leftmost pixel in bit 7.
-    low: u8,
-    high: u8,
+/// Each of these draws one sprite. It waits until `x` has counted down to 0, then puts out its
+/// pixels. All work at every dot, so this is laid out for the host to handle them together.
+#[derive(Default, Serialize, Deserialize)]
+struct Units {
+    /// 0xFF or 0.
+    waiting: [u8; PER_LINE],
+    x: [u8; PER_LINE],
+    attributes: [u8; PER_LINE],
+    /// Pattern bits still to draw, the next pixel in bit 7.
+    low: [u8; PER_LINE],
+    high: [u8; PER_LINE],
 }
 
 pub(super) struct Pixel {
@@ -45,14 +48,47 @@ pub(super) struct Sprites {
     bus: u8,
 
     search: Search,
-    /// The sprites found for the next line, four bytes each.
-    found: [u8; PER_LINE * 4],
-    found_bytes: usize,
+    found: Found,
+    /// The first sprite that the search looked at is among the found ones.
     zero_found: bool,
 
-    units: [Unit; PER_LINE],
-    count: usize,
+    /// Y, tile and attributes of the sprite whose pattern is being fetched.
+    fetching: [u8; 3],
+    units: Units,
     zero_on_line: bool,
+    /// Dots until the units start to wait for their position.
+    start_in: u8,
+}
+
+/// The sprites found for the next line, four bytes each, and the chip's place in them.
+#[derive(Serialize, Deserialize)]
+struct Found {
+    bytes: [u8; PER_LINE * 4],
+    address: u8,
+    /// The address has come round to 0. It then stays there until it is reset.
+    wrapped: bool,
+}
+
+impl Found {
+    fn read(&self) -> u8 {
+        self.bytes[self.address as usize]
+    }
+
+    fn write(&mut self, value: u8) {
+        self.bytes[self.address as usize] = value;
+    }
+
+    fn step(&mut self) {
+        if !self.wrapped {
+            self.address = (self.address + 1) % self.bytes.len() as u8;
+            self.wrapped = self.address == 0;
+        }
+    }
+
+    fn rewind(&mut self) {
+        self.address = 0;
+        self.wrapped = false;
+    }
 }
 
 impl Sprites {
@@ -62,12 +98,16 @@ impl Sprites {
             address: 0,
             bus: 0,
             search: Search::Done,
-            found: [0xFF; PER_LINE * 4],
-            found_bytes: 0,
+            found: Found {
+                bytes: [0xFF; PER_LINE * 4],
+                address: 0,
+                wrapped: false,
+            },
             zero_found: false,
-            units: [Unit::default(); PER_LINE],
-            count: 0,
+            fetching: [0xFF; 3],
+            units: Units::default(),
             zero_on_line: false,
+            start_in: 0,
         }
     }
 
@@ -95,57 +135,99 @@ impl Sprites {
         self.address = self.address.wrapping_add(4) & 0xFC;
     }
 
-    /// Leaves the next line without sprites.
-    pub(super) fn clear_line(&mut self) {
-        self.count = 0;
-        self.found_bytes = 0;
+    /// While the picture is off, the chip keeps reading where the CPU will.
+    pub(super) fn rest(&mut self) {
+        self.bus = self.read();
     }
 
-    /// The first sprite with a visible pixel at `x`.
-    pub(super) fn pixel(&self, x: usize) -> Option<Pixel> {
-        self.units[..self.count]
-            .iter()
-            .enumerate()
-            .find_map(|(i, unit)| {
-                let column = x.checked_sub(unit.x as usize).filter(|&c| c < 8)?;
-                let bit = 7 - column;
-                let pixel = (unit.high >> bit & 1) << 1 | (unit.low >> bit & 1);
-                (pixel != 0).then_some(Pixel {
-                    colour: 0x10 | (unit.attributes & 0x03) << 2 | pixel,
-                    behind: unit.attributes & 0x20 != 0,
-                    is_zero: i == 0 && self.zero_on_line,
-                })
-            })
+    /// When VBlank ends, the chip goes back to work on the found sprites, and its address changes
+    /// in the middle of an access. That copies a row of eight bytes over another one.
+    ///
+    /// Switching the picture on later can do the same, but that depends on how the clocks of the
+    /// CPU and PPU happen to line up, so we leave it out.
+    fn corrupt_row(&mut self) {
+        let from = self.address as usize / 8;
+        let to = self.found.address as usize;
+        self.memory.copy_within(from * 8..from * 8 + 8, to * 8);
+        self.found.bytes[to] = self.found.bytes[from];
     }
 
-    fn start_search(&mut self) {
-        self.search = Search::Looking;
-        self.found_bytes = 0;
-        self.zero_found = false;
+    /// The first sprite with a visible pixel.
+    pub(super) fn pixel(&self) -> Option<Pixel> {
+        let units = &self.units;
+        let mut solid = [0; PER_LINE];
+        for (i, solid) in solid.iter_mut().enumerate() {
+            *solid = (units.low[i] | units.high[i]) & !units.waiting[i] & 0x80;
+        }
+        if solid == [0; PER_LINE] {
+            return None;
+        }
+        let i = solid.iter().position(|&solid| solid != 0)?;
+        let pixel = (units.high[i] >> 7) << 1 | units.low[i] >> 7;
+        Some(Pixel {
+            colour: 0x10 | (units.attributes[i] & 0x03) << 2 | pixel,
+            behind: units.attributes[i] & 0x20 != 0,
+            is_zero: i == 0 && self.zero_on_line,
+        })
+    }
+
+    /// Moves on to the next pixel, after drawing one.
+    pub(super) fn shift(&mut self) {
+        let Units {
+            waiting, low, high, ..
+        } = &mut self.units;
+        for i in 0..PER_LINE {
+            // Adding a number to itself shifts it.
+            low[i] = low[i].wrapping_add(low[i] & !waiting[i]);
+            high[i] = high[i].wrapping_add(high[i] & !waiting[i]);
+        }
+    }
+
+    /// Starts the units for a new line, if it is time. At the end of the pre-render line's missing
+    /// dot this comes too late for the first pixel, which then is drawn at the left edge.
+    pub(super) fn start_units(&mut self) {
+        if self.start_in > 0 {
+            self.start_in -= 1;
+            if self.start_in == 0 {
+                self.units.waiting = [0xFF; PER_LINE];
+            }
+        }
+    }
+
+    /// Counts down to each sprite's position. This goes on even while the picture is off.
+    pub(super) fn count_down(&mut self) {
+        let Units { waiting, x, .. } = &mut self.units;
+        for i in 0..PER_LINE {
+            waiting[i] &= if x[i] == 0 { 0 } else { 0xFF };
+            x[i] = x[i].saturating_sub(1);
+        }
     }
 
     /// Handles the byte that was just read. Returns true when it finds a ninth sprite.
     fn search_step(&mut self, line: u16, height: u16, first: bool) -> bool {
-        let in_range = line.wrapping_sub(self.bus as u16) < height;
-        if self.found_bytes < self.found.len() {
-            self.found[self.found_bytes] = self.bus;
+        let in_range = in_range(line, self.bus, height);
+        match self.search {
+            Search::Looking | Search::Copying(_) => self.found.write(self.bus),
+            // The found sprites are complete, so the chip reads them instead.
+            _ => self.bus = self.found.read(),
         }
         match self.search {
             Search::Looking if in_range => {
                 self.zero_found |= first;
-                self.found_bytes += 1;
+                self.found.step();
                 self.search = Search::Copying(3);
                 self.next_byte();
             }
             Search::Looking => self.next_sprite(0),
             Search::Copying(left) => {
-                self.found_bytes += 1;
+                self.found.step();
                 self.search = match left {
-                    1 if self.found_bytes == self.found.len() => Search::Full,
+                    1 if self.found.wrapped => Search::Full,
                     1 => Search::Looking,
                     _ => Search::Copying(left - 1),
                 };
                 self.next_byte();
+                self.align(left, in_range);
             }
             Search::Full if in_range => {
                 self.search = Search::Skipping(3);
@@ -155,14 +237,25 @@ impl Sprites {
             // The bug: this also moves to the next byte within the sprite, so the chip goes on to
             // take tile numbers, attributes and X for Y.
             Search::Full => self.next_sprite(self.address.wrapping_add(1) & 0x03),
-            Search::Skipping(1) => self.search = Search::Done,
             Search::Skipping(left) => {
-                self.search = Search::Skipping(left - 1);
+                self.search = match left {
+                    1 => Search::Done,
+                    _ => Search::Skipping(left - 1),
+                };
                 self.next_byte();
+                self.align(left, in_range);
             }
             Search::Done => self.next_sprite(0),
         }
         false
+    }
+
+    /// The chip also compares X with the line, by mistake. It only matters if a program has
+    /// started the search in the middle of a sprite.
+    fn align(&mut self, bytes_left: u8, in_range: bool) {
+        if bytes_left == 1 && !in_range {
+            self.address &= 0xFC;
+        }
     }
 
     /// After the last byte of sprite memory, the search is over.
@@ -181,42 +274,60 @@ impl Sprites {
     }
 }
 
+/// Whether a sprite with this Y is on the line after `line`. The pre-render line counts as line 5.
+fn in_range(line: u16, y: u8, height: u16) -> bool {
+    (line & 0xFF).wrapping_sub(y as u16) < height
+}
+
 impl Ppu {
     pub(super) fn sprite_dot(&mut self, cartridge: &mut Cartridge) {
-        let pre_render = self.line == PRE_RENDER_LINE;
-        match self.dot {
-            1..=64 if !pre_render => {
-                self.sprites.bus = 0xFF;
-                self.sprites.found[(self.dot as usize - 1) / 2] = 0xFF;
-                if self.dot == 1 {
-                    self.sprites.start_search();
+        let dot = self.dot;
+        let search = self.line != PRE_RENDER_LINE;
+        let height = self.sprite_height();
+        let switched_on = self.picture_on();
+        let sprites = &mut self.sprites;
+        match dot {
+            1..=64 => {
+                if dot == 1 && !search {
+                    sprites.corrupt_row();
+                }
+                sprites.bus = 0xFF;
+                if search && dot % 2 == 0 {
+                    sprites.found.write(0xFF);
+                    sprites.found.step();
                 }
             }
-            65..=256 if !pre_render => {
-                if self.dot % 2 == 1 {
-                    self.sprites.bus = self.sprites.read();
-                } else if self
-                    .sprites
-                    .search_step(self.line, self.sprite_height(), self.dot == 66)
-                {
-                    self.status |= STATUS_OVERFLOW;
+            65..=256 if search => {
+                if dot == 65 {
+                    sprites.search = Search::Looking;
+                    sprites.zero_found = false;
+                }
+                if dot % 2 == 1 {
+                    sprites.bus = sprites.read();
+                } else {
+                    let address = sprites.address;
+                    if sprites.search_step(self.line, height, dot == 66) {
+                        self.late_flags |= STATUS_OVERFLOW;
+                    }
+                    if !switched_on {
+                        // This address stops a little before the rest of the chip.
+                        sprites.address = address;
+                    }
                 }
             }
             257..=320 => {
-                if self.dot == 257 {
-                    // Nothing was searched on the pre-render line, so line 0 has no sprites.
-                    let found = if pre_render {
-                        0
-                    } else {
-                        self.sprites.found_bytes / 4
-                    };
-                    self.sprites.count = found;
-                    self.sprites.zero_on_line = self.sprites.zero_found;
+                if dot == 257 {
+                    sprites.zero_on_line = sprites.zero_found;
                 }
-                self.sprites.address = 0;
+                sprites.address = 0;
                 self.fetch_sprite(cartridge);
             }
-            321.. => self.sprites.bus = self.sprites.found[0],
+            321.. => sprites.bus = sprites.found.read(),
+            _ => {}
+        }
+        match dot {
+            64 | 256 | 340 => self.sprites.found.rewind(),
+            339 => self.sprites.start_in = 3,
             _ => {}
         }
     }
@@ -234,41 +345,50 @@ impl Ppu {
     fn fetch_sprite(&mut self, cartridge: &mut Cartridge) {
         let index = (self.dot as usize - 257) / 8;
         let step = (self.dot as usize - 257) % 8;
-        let start = index * 4;
-        self.sprites.bus = self.sprites.found[start + step.min(3)];
+        let sprites = &mut self.sprites;
+        // The chip stores each byte one dot after it has read it.
+        let last = std::mem::replace(&mut sprites.bus, sprites.found.read());
         match step {
-            0 => cartridge.ppu_address(self.tile_address()),
-            // Two nametable fetches that nothing uses.
-            1 | 3 => {
-                self.fetch(self.tile_address(), cartridge);
-            }
+            1..=3 => sprites.fetching[step - 1] = last,
             4 => {
-                let [y, tile, attributes] =
-                    [0, 1, 2].map(|offset| self.sprites.found[start + offset]);
-                cartridge.ppu_address(self.sprite_pattern_address(y, tile, attributes));
-            }
-            5 | 7 => {
-                let [y, tile, attributes, x] =
-                    [0, 1, 2, 3].map(|offset| self.sprites.found[start + offset]);
-                let addr = self.sprite_pattern_address(y, tile, attributes);
-                let plane = if step == 7 { 8 } else { 0 };
-                let mut bits = self.fetch(addr | plane, cartridge);
-                if attributes & 0x40 != 0 {
-                    bits = bits.reverse_bits();
-                }
-                let unit = &mut self.sprites.units[index];
-                (unit.x, unit.attributes) = (x, attributes);
-                if step == 5 {
-                    unit.low = bits;
-                } else {
-                    unit.high = bits;
-                }
+                sprites.units.x[index] = last;
+                sprites.units.attributes[index] = sprites.fetching[2];
             }
             _ => {}
         }
+        // The chip stays at X while it fetches the pattern.
+        if matches!(step, 0..=2 | 7) {
+            sprites.found.step();
+        }
+
+        let plane = if step >= 6 { 8 } else { 0 };
+        match step {
+            // Two nametable fetches that nothing uses.
+            0 | 2 => self.put_address(self.tile_address(), cartridge),
+            1 | 3 => {
+                self.fetch(self.tile_address(), cartridge);
+            }
+            4 | 6 => self.put_address(self.sprite_pattern_address() | plane, cartridge),
+            _ => {
+                let mut bits = self.fetch(self.sprite_pattern_address() | plane, cartridge);
+                let [y, _, attributes] = self.sprites.fetching;
+                if !in_range(self.line, y, self.sprite_height()) {
+                    bits = 0;
+                }
+                if attributes & 0x40 != 0 {
+                    bits = bits.reverse_bits();
+                }
+                if step == 5 {
+                    self.sprites.units.low[index] = bits;
+                } else {
+                    self.sprites.units.high[index] = bits;
+                }
+            }
+        }
     }
 
-    fn sprite_pattern_address(&self, y: u8, tile: u8, attributes: u8) -> u16 {
+    fn sprite_pattern_address(&self) -> u16 {
+        let [y, tile, attributes] = self.sprites.fetching;
         let height = self.sprite_height();
         let mut row = self.line.wrapping_sub(y as u16) & (height - 1);
         if attributes & 0x80 != 0 {

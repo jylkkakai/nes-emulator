@@ -1,19 +1,12 @@
-//! Runs AccuracyCoin, a collection of tests in one ROM, and compares the failures with
-//! `accuracy-coin-failing.txt`. As in `roms.rs`, a listed test that passes is an error too.
+//! Runs AccuracyCoin, a collection of tests in one ROM, and reads the result of each.
 
 use nes_core::cartridge::Cartridge;
 use nes_core::controller::button;
 use nes_core::machine::Machine;
-use std::collections::BTreeSet;
 
 const FRAME_LIMIT: u32 = 8000;
 
-fn lines(text: &str) -> impl Iterator<Item = &str> {
-    text.lines()
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-}
-
-/// The error or success code, as the ROM prints it.
+/// The error code, as the ROM prints it.
 fn code(result: u8) -> char {
     char::from_digit(result as u32 >> 2, 36)
         .unwrap()
@@ -29,7 +22,9 @@ fn accuracy_coin() {
     let rom = std::fs::read(path)
         .unwrap_or_else(|e| panic!("{path}: {e}\nRun scripts/fetch-test-data.ps1 first."));
     let mut machine = Machine::new(Cartridge::from_bytes(&rom).unwrap());
-    let tests: Vec<(u16, &str)> = lines(include_str!("accuracy-coin.txt"))
+    let tests: Vec<(u16, &str)> = include_str!("accuracy-coin.txt")
+        .lines()
+        .filter(|line| !line.starts_with('#'))
         .map(|line| line.split_once(' ').unwrap())
         .map(|(addr, name)| (u16::from_str_radix(addr, 16).unwrap(), name))
         .collect();
@@ -48,24 +43,12 @@ fn accuracy_coin() {
     });
     assert!(done, "still running after {FRAME_LIMIT} frames");
 
-    let known: BTreeSet<&str> = lines(include_str!("accuracy-coin-failing.txt")).collect();
-    let mut failing = BTreeSet::new();
-    let mut report = String::new();
-    for (addr, name) in &tests {
-        let result = machine.peek(*addr).unwrap();
+    let failures: Vec<String> = tests
+        .iter()
+        .map(|&(addr, name)| (name, machine.peek(addr).unwrap()))
         // Bit 0 is a pass and bit 1 a failure.
-        if result & 3 == 1 {
-            continue;
-        }
-        println!("{name}: code {}", code(result));
-        failing.insert(*name);
-        if !known.contains(name) {
-            report += &format!("\nFAILS: {name}: code {}", code(result));
-        }
-    }
-    println!("{} of {} pass", tests.len() - failing.len(), tests.len());
-    for name in known.difference(&failing) {
-        report += &format!("\nPASSES or isn't a test: {name}");
-    }
-    assert!(report.is_empty(), "{report}");
+        .filter(|(_, result)| result & 3 != 1)
+        .map(|(name, result)| format!("{name}: code {}", code(result)))
+        .collect();
+    assert!(failures.is_empty(), "failures: {failures:#?}");
 }

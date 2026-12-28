@@ -8,9 +8,8 @@ use crate::cpu::Cpu;
 use crate::ppu::Ppu;
 use serde::{Deserialize, Serialize};
 
-/// PPU dots in a CPU cycle, before and after the CPU's bus access.
-const DOTS_BEFORE_ACCESS: u32 = 2;
-const DOTS_AFTER_ACCESS: u32 = 1;
+/// PPU dots in a CPU cycle. The CPU's bus access takes effect at the end of the cycle.
+const DOTS_PER_CYCLE: u32 = 3;
 
 /// Addresses inside the CPU chip.
 const REGISTERS: std::ops::Range<u16> = 0x4000..0x4020;
@@ -61,9 +60,8 @@ impl Machine {
 
     /// Runs one CPU cycle.
     pub fn tick(&mut self) {
-        self.memory.run_ppu(DOTS_BEFORE_ACCESS);
+        self.memory.run_ppu();
         self.access();
-        self.memory.run_ppu(DOTS_AFTER_ACCESS);
         self.memory.cartridge.end_cpu_cycle();
         let irq = self.memory.apu.irq() || self.memory.cartridge.irq();
         self.cpu.sample_interrupts(irq, self.memory.ppu.nmi());
@@ -272,8 +270,8 @@ struct Memory {
 }
 
 impl Memory {
-    fn run_ppu(&mut self, dots: u32) {
-        for _ in 0..dots {
+    fn run_ppu(&mut self) {
+        for _ in 0..DOTS_PER_CYCLE {
             self.ppu.tick(&mut self.cartridge);
         }
     }
@@ -337,7 +335,7 @@ impl Memory {
     /// Everything outside the CPU chip.
     fn read_outside(&mut self, addr: u16) -> u8 {
         self.open_bus = match addr {
-            0x2000..0x4000 => self.ppu.read(addr % 8, &mut self.cartridge),
+            0x2000..0x4000 => self.ppu.read(addr % 8),
             _ => self.lookup(addr).unwrap_or(self.open_bus),
         };
         self.open_bus

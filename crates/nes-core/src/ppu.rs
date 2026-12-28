@@ -38,6 +38,10 @@ const STATUS_VBLANK: u8 = 0x80;
 /// Frames until an undriven bit of the data bus has faded to 0, about 0.6 seconds.
 const DECAY_FRAMES: u64 = 36;
 
+/// Dots from the end of a CPU access until the chip acts on it. The tests allow 1 to 3 for the first.
+const ADDRESS_DELAY: u8 = 2;
+const READ_DELAY: u8 = 4;
+
 #[derive(Serialize, Deserialize)]
 pub struct Ppu {
     line: u16,
@@ -47,11 +51,15 @@ pub struct Ppu {
 
     ctrl: u8,
     mask: u8,
-    /// Whether the picture is on. This follows `mask` one dot later.
+    /// Whether the picture is on. This follows `mask` two dots later.
     rendering: bool,
+    /// The same for the dot after the next one.
+    rendering_next: bool,
     status: u8,
-    /// The flag's start was hidden by a read of $2002 just before it.
-    skip_vblank: bool,
+    /// Sprite flags that come up in the next dot.
+    late_flags: u8,
+    /// The VBlank flag before the last dot.
+    vblank_before: bool,
     /// Address in video memory, which is also the scroll position while drawing: fine Y (3 bits),
     /// nametable (2), coarse Y (5) and coarse X (5).
     v: u16,
@@ -60,9 +68,16 @@ pub struct Ppu {
     fine_x: u8,
     /// Whether the next write to $2005 or $2006 is the second one.
     second_write: bool,
+    /// Dots until a write to $2006 copies `t` to `v`.
+    copy_in: u8,
     read_buffer: u8,
-    /// Dots during which another read of $2007 does nothing.
-    busy: u8,
+    /// Dots until a read of $2007 fills the buffer. Until then, another one does nothing.
+    read_in: u8,
+    /// The low byte of the address and the data share their pins, so a chip on the board has to
+    /// remember the former.
+    address_latch: u8,
+    /// What was last read from video memory.
+    data: u8,
 
     /// The last value on the chip's own data bus, and the frame in which each bit was driven.
     bus: u8,
@@ -86,14 +101,19 @@ impl Ppu {
             ctrl: 0,
             mask: 0,
             rendering: false,
+            rendering_next: false,
             status: 0,
-            skip_vblank: false,
+            late_flags: 0,
+            vblank_before: false,
             v: 0,
             t: 0,
             fine_x: 0,
             second_write: false,
+            copy_in: 0,
             read_buffer: 0,
-            busy: 0,
+            read_in: 0,
+            address_latch: 0,
+            data: 0,
             bus: 0,
             bus_driven: [0; 8],
             vram: [0; 0x1000],
@@ -142,41 +162,70 @@ impl Ppu {
 
     /// Runs one dot.
     pub(crate) fn tick(&mut self, cartridge: &mut Cartridge) {
+        self.vblank_before = self.status & STATUS_VBLANK != 0;
+        self.status |= std::mem::take(&mut self.late_flags);
         match (self.line, self.dot) {
-            (VBLANK_LINE, 1) => {
-                if !self.skip_vblank {
-                    self.status |= STATUS_VBLANK;
-                }
-                self.skip_vblank = false;
-            }
+            (VBLANK_LINE, 1) => self.status |= STATUS_VBLANK,
             (PRE_RENDER_LINE, 1) => self.status = 0,
             _ => {}
         }
         if self.fetching() {
-            self.background_dot(cartridge);
             self.sprite_dot(cartridge);
+            self.background_dot(cartridge);
         } else {
+            self.sprites.rest();
             // The bus shows where the CPU will read or write next.
             cartridge.ppu_address(self.v & 0x3FFF);
-            if self.dot == 257 {
-                self.sprites.clear_line();
+            if self.read_in == 1 {
+                self.address_latch = self.v as u8;
+                self.fetch(self.v, cartridge);
             }
         }
-        if self.line < HEIGHT as u16 && (1..=WIDTH as u16).contains(&self.dot) {
+        let visible = self.line < HEIGHT as u16;
+        if visible && (1..=WIDTH as u16).contains(&self.dot) {
             self.draw_pixel();
         }
+        self.sprites.start_units();
+        if visible && self.dot < WIDTH as u16 {
+            self.sprites.count_down();
+        }
+        self.finish_accesses();
         self.advance();
-        self.busy = self.busy.saturating_sub(1);
-        self.rendering = self.mask & (MASK_BACKGROUND | MASK_SPRITES) != 0;
+        self.rendering = self.rendering_next;
+        self.rendering_next = self.picture_on();
+    }
+
+    /// Whether the program wants a picture.
+    fn picture_on(&self) -> bool {
+        self.mask & (MASK_BACKGROUND | MASK_SPRITES) != 0
+    }
+
+    /// The late part of what the CPU did with $2006 and $2007.
+    fn finish_accesses(&mut self) {
+        if self.read_in > 0 {
+            self.read_in -= 1;
+            if self.read_in == 0 {
+                // While the chip fetches its own data, the buffer gets a copy of that.
+                self.read_buffer = self.data;
+                self.step_address();
+            }
+        }
+        if self.copy_in > 0 {
+            self.copy_in -= 1;
+            if self.copy_in == 0 {
+                self.v = self.t;
+            }
+        }
     }
 
     fn advance(&mut self) {
         self.dot += 1;
-        // Every second frame is one dot shorter while the picture is on.
+        // Every second frame is one dot shorter while the picture is on. This looks at the register
+        // itself, without the usual delay.
         let skip = self.line == PRE_RENDER_LINE
             && self.dot == DOTS - 1
             && self.frame % 2 == 1
-            && self.rendering;
+            && self.picture_on();
         if self.dot < DOTS && !skip {
             return;
         }
@@ -193,7 +242,8 @@ impl Ppu {
         let x = self.dot as usize - 1;
         let index = if self.rendering {
             let background = self.background_pixel();
-            let sprite = self.sprites.pixel(x);
+            let sprite = self.sprites.pixel();
+            self.sprites.shift();
             let show = |all, left| self.mask & all != 0 && (x >= 8 || self.mask & left != 0);
             let background = if show(MASK_BACKGROUND, MASK_LEFT_BACKGROUND) {
                 background
@@ -203,7 +253,7 @@ impl Ppu {
             match sprite.filter(|_| show(MASK_SPRITES, MASK_LEFT_SPRITES)) {
                 Some(sprite) => {
                     if sprite.is_zero && background != 0 && x != 255 {
-                        self.status |= STATUS_SPRITE_0;
+                        self.late_flags |= STATUS_SPRITE_0;
                     }
                     if background == 0 || !sprite.behind {
                         sprite.colour
@@ -232,12 +282,26 @@ impl Ppu {
         self.palette[palette_index(index as u16)] & grey
     }
 
-    /// Reads video memory below the palette.
+    /// The first half of a fetch.
+    fn put_address(&mut self, addr: u16, cartridge: &mut Cartridge) {
+        cartridge.ppu_address(addr);
+        if self.read_in == 1 {
+            // The CPU's read puts data on the shared pins at the same time, and that wins.
+            self.address_latch = self.data;
+            self.fetch(addr, cartridge);
+        } else {
+            self.address_latch = addr as u8;
+        }
+    }
+
+    /// The second half: reads video memory below the palette. The low byte of the address is the
+    /// one from the first half.
     fn fetch(&mut self, addr: u16, cartridge: &mut Cartridge) -> u8 {
-        match addr & 0x3FFF {
+        self.data = match (addr & 0x3F00) | self.address_latch as u16 {
             addr @ 0x2000.. => self.vram[cartridge.nametable_index(addr)],
             addr => cartridge.ppu_read(addr),
-        }
+        };
+        self.data
     }
 
     /// Looks at video memory without side effects.
@@ -265,15 +329,17 @@ impl Ppu {
     }
 
     /// A read by the CPU of register `$2000 + register`.
-    pub(crate) fn read(&mut self, register: u16, cartridge: &mut Cartridge) -> u8 {
+    pub(crate) fn read(&mut self, register: u16) -> u8 {
         match register {
             2 => {
-                let value = self.status;
+                // The chip looks at the VBlank flag when the access starts, and at the others when
+                // it ends. A flag that comes up in between is lost.
+                let mut value = self.status & !STATUS_VBLANK;
+                if self.vblank_before {
+                    value |= STATUS_VBLANK;
+                }
                 self.status &= !STATUS_VBLANK;
                 self.second_write = false;
-                if (self.line, self.dot) == (VBLANK_LINE, 1) {
-                    self.skip_vblank = true;
-                }
                 self.drive_bus(value, 0xE0)
             }
             4 => {
@@ -284,21 +350,16 @@ impl Ppu {
                 };
                 self.drive_bus(value, 0xFF)
             }
-            7 if self.busy > 0 => self.drive_bus(0, 0),
+            // The CPU cycle right after another read comes too soon.
+            7 if self.read_in > 0 => self.drive_bus(0, 0),
             7 => {
-                // The CPU cycle right after this one comes too soon.
-                self.busy = 6;
-                let addr = self.v & 0x3FFF;
-                let buffered = self.read_buffer;
-                self.read_buffer = self.fetch(addr, cartridge);
-                let value = if addr >= 0x3F00 {
-                    let colour = self.colour(addr as u8 & 0x1F);
+                self.read_in = READ_DELAY;
+                if self.v & 0x3F00 == 0x3F00 {
+                    let colour = self.colour(self.v as u8 & 0x1F);
                     self.drive_bus(colour, 0x3F)
                 } else {
-                    self.drive_bus(buffered, 0xFF)
-                };
-                self.step_address();
-                value
+                    self.drive_bus(self.read_buffer, 0xFF)
+                }
             }
             _ => self.drive_bus(0, 0),
         }
@@ -332,10 +393,17 @@ impl Ppu {
             }
             6 => {
                 self.t = (self.t & 0xFF00) | wide;
-                self.v = self.t;
+                self.copy_in = ADDRESS_DELAY;
                 self.second_write = false;
             }
             7 => {
+                if self.read_in > 0 {
+                    // Read-modify-write instructions don't wait for their read.
+                    self.read_in = 0;
+                    self.address_latch = self.v as u8;
+                    self.read_buffer = self.fetch(self.v, cartridge);
+                    self.step_address();
+                }
                 match self.v & 0x3FFF {
                     addr @ 0x3F00.. => self.palette[palette_index(addr)] = value & 0x3F,
                     addr @ 0x2000.. => self.vram[cartridge.nametable_index(addr)] = value,
