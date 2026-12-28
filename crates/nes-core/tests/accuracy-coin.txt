@@ -1,0 +1,148 @@
+# The tests in AccuracyCoin, in its order: the address of the result, and the name.
+0405 ROM is not writable
+0403 RAM Mirroring
+044D PC Wraparound
+0474 The Decimal Flag
+0475 The B Flag
+0406 Dummy read cycles
+0407 Dummy write cycles
+0408 Open Bus
+047D All NOP instructions
+046E Absolute Indexed
+046F Zero Page Indexed
+0470 Indirect
+0471 Indirect, X
+0472 Indirect, Y
+0473 Relative
+0409 SLO ($03)
+040A SLO ($07)
+040B SLO ($0F)
+040C SLO ($13)
+040D SLO ($17)
+040E SLO ($1B)
+040F SLO ($1F)
+0419 RLA ($23)
+041A RLA ($27)
+041B RLA ($2F)
+041C RLA ($33)
+041D RLA ($37)
+041E RLA ($3B)
+041F RLA ($3F)
+0420 SRE ($43)
+047F SRE ($47)
+0422 SRE ($4F)
+0423 SRE ($53)
+0424 SRE ($57)
+0425 SRE ($5B)
+0426 SRE ($5F)
+0427 RRA ($63)
+0428 RRA ($67)
+0429 RRA ($6F)
+042A RRA ($73)
+042B RRA ($77)
+042C RRA ($7B)
+042D RRA ($7F)
+042E SAX ($83)
+042F SAX ($87)
+0430 SAX ($8F)
+0431 SAX ($97)
+0432 LAX ($A3)
+0433 LAX ($A7)
+0434 LAX ($AF)
+0435 LAX ($B3)
+0436 LAX ($B7)
+0437 LAX ($BF)
+0438 DCP ($C3)
+0439 DCP ($C7)
+043A DCP ($CF)
+043B DCP ($D3)
+043C DCP ($D7)
+043D DCP ($DB)
+043E DCP ($DF)
+043F ISC ($E3)
+0440 ISC ($E7)
+0441 ISC ($EF)
+0442 ISC ($F3)
+0443 ISC ($F7)
+0444 ISC ($FB)
+0445 ISC ($FF)
+0446 SHA ($93)
+0447 SHA ($9F)
+0448 SHS ($9B)
+0449 SHY ($9C)
+044A SHX ($9E)
+044B LAE ($BB)
+0410 ANC ($0B)
+0411 ANC ($2B)
+0412 ASR ($4B)
+0413 ARR ($6B)
+0414 ANE ($8B)
+0415 LXA ($AB)
+0416 AXS ($CB)
+0417 SBC ($EB)
+0461 Interrupt flag latency
+0462 NMI Overlap BRK
+0463 NMI Overlap IRQ
+046C DMA + Open Bus
+0488 DMA + $2002 Read
+044C DMA + $2007 Read
+044F DMA + $2007 Write
+045D DMA + $4015 Read
+045E DMA + $4016 Read
+046B DMC DMA Bus Conflicts
+0477 DMC DMA + OAM DMA
+0479 Explicit DMA Abort
+0478 Implicit DMA Abort
+0465 Length Counter
+0466 Length Table
+0467 Frame Counter IRQ
+0468 Frame Counter 4-step
+0469 Frame Counter 5-step
+046A Delta Modulation Channel
+045C APU Register Activation
+045F Controller Strobing
+047A Controller Clocking
+0460 Instruction Timing
+046D Implied Dummy Reads
+048B Branch Dummy Reads
+047C JSR Edge Cases
+0490 Internal Data Bus
+0496 DMA Landing on Write
+0497 DMC Reload Timing
+0498 DMC Playback Rate
+0485 CHR ROM is not writable
+0404 PPU Register Mirroring
+044E PPU Register Open Bus
+0476 PPU Read Buffer
+047E Palette RAM Quirks
+0450 VBlank beginning
+0451 VBlank end
+0452 NMI Control
+0453 NMI Timing
+0454 NMI Suppression
+0455 NMI at VBlank end
+0456 NMI disabled at VBlank
+0459 Sprite overflow behavior
+0457 Sprite 0 Hit behavior
+048D $2002 flag timing
+0489 Suddenly Resize Sprite
+0494 Misaligned OAM DMA
+0458 Arbitrary Sprite zero
+045A Misaligned OAM behavior
+047B OAM Corruption
+0482 t Register Quirks
+045B Address $2004 behavior
+0480 INC $4014
+0486 Rendering Flag Behavior
+048A $2007 read w/ rendering
+048C $2004 Stress Test
+048E $2007 Stress Test
+0481 Attributes As Tiles
+0483 Stale BG Shift Registers
+0487 BG Serial In
+0491 ALE + Read
+0492 Hybrid Addresses
+0484 Sprites On Scanline 0
+048F Stale Sprite Shift Regs
+0493 Frozen OAM2 Increment
+0495 Misaligned OAM2 Address

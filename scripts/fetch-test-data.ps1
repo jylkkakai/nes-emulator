@@ -32,6 +32,9 @@ Get-Suite 'nes-test-roms' 'https://github.com/christopherpow/nes-test-roms.git' 
     '/oam_stress/', '/ppu_open_bus/', '/ppu_read_buffer/', '/ppu_vbl_nmi/', '/read_joy3/', '/scanline/',
     '/sprdma_and_dmc_dma/', '/sprite_hit_tests_2005.10.05/', '/sprite_overflow_tests/', '/vbl_nmi_timing/')
 
+Get-Suite 'accuracy-coin' 'https://github.com/100thCoin/AccuracyCoin.git' '725a87f04f9162a46c665d032056f3b1858281cb' @(
+    '/LICENSE', '/AccuracyCoin.nes')
+
 # Holy Mapperel comes as a 7-Zip file, which the tar in Windows can unpack.
 $mapperel = Join-Path $root 'holy-mapperel'
 if (-not (Test-Path $mapperel)) {

@@ -92,6 +92,15 @@ impl Apu {
         self.dmc.fetch()
     }
 
+    /// See [`Dmc::fetch_is_late`].
+    pub(crate) fn fetch_is_late(&self) -> bool {
+        self.dmc.fetch_is_late()
+    }
+
+    pub(crate) fn cancel_fetch(&mut self) {
+        self.dmc.cancel_fetch();
+    }
+
     pub(crate) fn supply(&mut self, value: u8) {
         self.dmc.supply(value);
     }

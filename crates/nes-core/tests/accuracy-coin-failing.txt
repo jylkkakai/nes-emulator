@@ -1,0 +1,15 @@
+# Tests from accuracy-coin.txt that do not pass yet.
+
+$2002 flag timing
+Misaligned OAM behavior
+OAM Corruption
+$2004 Stress Test
+$2007 Stress Test
+Stale BG Shift Registers
+BG Serial In
+ALE + Read
+Hybrid Addresses
+Sprites On Scanline 0
+Stale Sprite Shift Regs
+Frozen OAM2 Increment
+Misaligned OAM2 Address

@@ -6,7 +6,7 @@ use std::fmt;
 
 const MAGIC: &[u8] = b"NES STATE\n";
 /// Increase this whenever a type that is part of the machine's state changes.
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 const HEADER: usize = MAGIC.len() + 1 + 8;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

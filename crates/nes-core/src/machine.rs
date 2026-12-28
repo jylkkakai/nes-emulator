@@ -12,6 +12,9 @@ use serde::{Deserialize, Serialize};
 const DOTS_BEFORE_ACCESS: u32 = 2;
 const DOTS_AFTER_ACCESS: u32 = 1;
 
+/// Addresses inside the CPU chip.
+const REGISTERS: std::ops::Range<u16> = 0x4000..0x4020;
+
 #[derive(Serialize, Deserialize)]
 pub struct Machine {
     pub cpu: Cpu,
@@ -30,6 +33,8 @@ impl Machine {
                 apu: Apu::new(),
                 controllers: Default::default(),
                 open_bus: 0,
+                cpu_bus: 0,
+                cpu_address: 0,
                 cycle: 0,
                 sprite_dma: None,
                 sample_dma: None,
@@ -64,6 +69,11 @@ impl Machine {
         self.cpu.sample_interrupts(irq, self.memory.ppu.nmi());
         // The CPU sees interrupts from the APU one cycle late, so this comes after.
         self.memory.apu.tick(self.memory.is_read_cycle());
+        // DMA can still be given up after its first cycle, but not later.
+        if self.memory.apu.fetch_is_late() && self.memory.sample_dma != Some(SampleDma::Ready) {
+            self.memory.apu.cancel_fetch();
+            self.memory.sample_dma = None;
+        }
         if self.memory.is_read_cycle() {
             for controller in &mut self.memory.controllers {
                 controller.set_strobe(self.memory.strobe);
@@ -109,12 +119,12 @@ impl Machine {
         if sample_ready && read_cycle {
             memory.fetch_sample();
         } else if stopped && read_cycle {
-            let value = memory.read(addr);
+            let value = memory.dma_read(addr);
             if let Some(sprites) = &mut memory.sprite_dma {
                 sprites.value = Some(value);
             }
         } else if let Some(value) = value {
-            memory.write(0x2004, value);
+            memory.write_bus(0x2004, value);
             match &mut memory.sprite_dma {
                 Some(sprites) if sprites.index < 0xFF => sprites.index += 1,
                 sprites => *sprites = None,
@@ -250,6 +260,10 @@ struct Memory {
     controllers: [Controller; 2],
     /// The last value on the data bus, which is what reading an unused address gives.
     open_bus: u8,
+    /// The same inside the CPU chip, for the CPU itself. DMA doesn't change it.
+    cpu_bus: u8,
+    /// The address that the CPU has on its own lines, also while DMA uses the outer ones.
+    cpu_address: u16,
     cycle: u64,
     sprite_dma: Option<SpriteDma>,
     sample_dma: Option<SampleDma>,
@@ -272,7 +286,7 @@ impl Memory {
     fn fetch_sample(&mut self) {
         self.sample_dma = None;
         if let Some((_, addr)) = self.apu.fetch() {
-            let value = self.read(addr);
+            let value = self.dma_read(addr);
             self.apu.supply(value);
         }
     }
@@ -288,23 +302,63 @@ impl Memory {
 
 impl Bus for Memory {
     fn read(&mut self, addr: u16) -> u8 {
-        if addr == 0x4015 {
-            // This register is inside the CPU chip, so its value never reaches the outer bus.
-            return self.apu.read_status() | (self.open_bus & 0x20);
+        self.cpu_address = addr;
+        self.cpu_bus = if REGISTERS.contains(&addr) {
+            self.read_register(addr, self.cpu_bus)
+        } else {
+            self.read_outside(addr)
+        };
+        self.cpu_bus
+    }
+
+    fn write(&mut self, addr: u16, value: u8) {
+        self.cpu_address = addr;
+        self.cpu_bus = value;
+        self.write_bus(addr, value);
+    }
+}
+
+impl Memory {
+    /// DMA has the registers in the way whenever the CPU's own address selects them. They then
+    /// answer at every 32nd address, together with the memory there.
+    fn dma_read(&mut self, addr: u16) -> u8 {
+        let value = if REGISTERS.contains(&addr) {
+            self.open_bus
+        } else {
+            self.read_outside(addr)
+        };
+        if REGISTERS.contains(&self.cpu_address) {
+            self.read_register(addr, value)
+        } else {
+            value
         }
+    }
+
+    /// Everything outside the CPU chip.
+    fn read_outside(&mut self, addr: u16) -> u8 {
         self.open_bus = match addr {
             0x2000..0x4000 => self.ppu.read(addr % 8, &mut self.cartridge),
-            // The controllers only drive the lowest bits.
-            0x4016 | 0x4017 => {
-                let controller = &mut self.controllers[addr as usize - 0x4016];
-                (self.open_bus & 0xE0) | controller.read(self.cycle)
-            }
             _ => self.lookup(addr).unwrap_or(self.open_bus),
         };
         self.open_bus
     }
 
-    fn write(&mut self, addr: u16, value: u8) {
+    /// The CPU chip's own registers. Bits that don't exist in $4015 come from `floating`.
+    fn read_register(&mut self, addr: u16, floating: u8) -> u8 {
+        match addr % 0x20 {
+            // This value never reaches the outer bus.
+            0x15 => return self.apu.read_status() | (floating & 0x20),
+            // The controllers only drive the lowest bits.
+            port @ (0x16 | 0x17) => {
+                let controller = &mut self.controllers[port as usize - 0x16];
+                self.open_bus = (self.open_bus & 0xE0) | controller.read(self.cycle);
+            }
+            _ => {}
+        }
+        self.open_bus
+    }
+
+    fn write_bus(&mut self, addr: u16, value: u8) {
         self.open_bus = value;
         match addr {
             0x0000..0x2000 => self.ram[addr as usize % 0x800] = value,

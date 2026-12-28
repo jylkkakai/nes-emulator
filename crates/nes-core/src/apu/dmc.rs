@@ -35,8 +35,10 @@ pub(super) struct Dmc {
     shifter: Option<u8>,
     bits_left: u8,
 
-    /// Cycles until a started sample asks for its first byte.
-    start_delay: u8,
+    /// The part that asks for bytes notices the start or end of a sample a few cycles late.
+    running: bool,
+    /// Cycles until it does.
+    notice_in: u8,
     fetch: Option<Fetch>,
 }
 
@@ -47,7 +49,8 @@ impl Dmc {
             irq: false,
             repeat: false,
             period: PERIODS[0],
-            timer: PERIODS[0] - 1,
+            // Runs out in read cycles, just before the kind in which DMA can stop the CPU.
+            timer: PERIODS[0],
             level: 0,
             start_address: 0xC000,
             start_length: 1,
@@ -56,7 +59,8 @@ impl Dmc {
             buffer: None,
             shifter: None,
             bits_left: 8,
-            start_delay: 0,
+            running: false,
+            notice_in: 0,
             fetch: None,
         }
     }
@@ -77,16 +81,15 @@ impl Dmc {
 
     pub(super) fn set_enabled(&mut self, enabled: bool, read_cycle: bool) {
         self.irq = false;
-        if !enabled {
-            self.remaining = 0;
-            self.fetch = None;
-            self.start_delay = 0;
-        } else if self.remaining == 0 {
-            self.restart();
-            if self.buffer.is_none() {
-                self.start_delay = if read_cycle { 4 } else { 3 };
-            }
+        if enabled == self.active() {
+            return;
         }
+        if enabled {
+            self.restart();
+        } else {
+            self.remaining = 0;
+        }
+        self.notice_in = if read_cycle { 4 } else { 3 };
     }
 
     fn restart(&mut self) {
@@ -103,6 +106,15 @@ impl Dmc {
         self.fetch.map(|fetch| (fetch, self.address))
     }
 
+    /// Whether the sample has ended, so that DMA which has only just begun is given up.
+    pub(super) fn fetch_is_late(&self) -> bool {
+        self.fetch.is_some() && !self.running
+    }
+
+    pub(super) fn cancel_fetch(&mut self) {
+        self.fetch = None;
+    }
+
     pub(super) fn supply(&mut self, value: u8) {
         self.fetch = None;
         if self.remaining == 0 {
@@ -115,6 +127,8 @@ impl Dmc {
             if self.repeat {
                 self.restart();
             } else {
+                // Long enough for the next byte to be requested if the output wants one now.
+                self.notice_in = 4;
                 self.irq |= self.irq_enabled;
             }
         }
@@ -122,10 +136,13 @@ impl Dmc {
 
     /// Runs every CPU cycle.
     pub(super) fn clock_timer(&mut self) {
-        if self.start_delay > 0 {
-            self.start_delay -= 1;
-            if self.start_delay == 0 && self.buffer.is_none() {
-                self.fetch = Some(Fetch::Start);
+        if self.notice_in > 0 {
+            self.notice_in -= 1;
+            if self.notice_in == 0 {
+                self.running = self.active();
+                if self.running && self.buffer.is_none() && self.fetch.is_none() {
+                    self.fetch = Some(Fetch::Start);
+                }
             }
         }
         if self.timer > 0 {
@@ -148,7 +165,7 @@ impl Dmc {
         if self.bits_left == 0 {
             self.bits_left = 8;
             self.shifter = self.buffer.take();
-            if self.remaining > 0 && self.fetch.is_none() && self.start_delay == 0 {
+            if self.running && self.fetch.is_none() {
                 self.fetch = Some(Fetch::Next);
             }
         }
